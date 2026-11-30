@@ -303,7 +303,7 @@ class Vod:
                 fails += 1; STATS["vod_resumes"] += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "vod: %s" % e
                 log("vod", redact(self.path), "drop at %d:" % self.we, e)
                 if self.up: self.up.close(); self.up = None
-                if fails > 12: self.err = str(e); self.notify(); return
+                if fails > 18: self.err = str(e); self.notify(); return
                 await asyncio.sleep(backoff[min(fails - 1, len(backoff) - 1)])
     def close(self):
         self.closed = True

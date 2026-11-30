@@ -198,9 +198,12 @@ function stApp(inner, ln) {
   stRow(inner, ln, { key: "bk:restoref", ic: "\uD83D\uDCC1", t: "Restore from TV file", d: "Uses NickFlix/nf_backup.json in the TV's shared storage. Press OK twice.", danger: 1, act: function (r) {
     if (!r._armed) { r._armed = true; r.classList.add("armed"); toast("Press OK again to restore from the TV file"); setTimeout(function () { r._armed = false; r.classList.remove("armed"); }, 5000); return; }
     r._armed = false; bkRestoreFile(function (ok, msg) { toast(msg, 4000); if (ok) setTimeout(function () { location.reload(); }, 1800); }); } });
-  if (!BK.remote) bkFetch(function () { if (OV.top() === ST && ST.cat === "app" && !ST.page) renderSettings("\u0000"); });
+  if (!BK.remote) {
+    if (!bkUrls().length) BK.remote = { none: true, nouser: 1 };
+    else bkFetch(function () { if (OV.top() === ST && ST.cat === "app" && !ST.page) renderSettings("\u0000"); });
+  }
   inner.appendChild(ce("div", "s-sec", "About"));
-  inner.appendChild(ce("div", "s-note", "NickFlix 4.16  \u00b7  " + AVATARS + " avatars  \u00b7  Settings per profile: " + PF.name));
+  inner.appendChild(ce("div", "s-note", "NickFlix 4.16.1  \u00b7  " + AVATARS + " avatars  \u00b7  Settings per profile: " + PF.name));
 }
 function liveCodes() {
   var cnt = {}; cats.live.forEach(function (c) { if (!c.adult) cnt[c.code] = (cnt[c.code] || 0) + 1; }); return cnt;

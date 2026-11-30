@@ -36,6 +36,7 @@ See [CHANGELOG.md](CHANGELOG.md) for details.
 - **v4.12–4.13** Profile backup (TV file + NAS) with auto-restore; audio language selection.
 - **v4.14** Taste seed for the Nick profile, cast/director affinity, 👎 / 👍 / 👍👍 ratings (details page + player), rotating themed rows and a daily mix, News (Canada / US / World) on the TV hub.
 - **v4.15** 🚫 Never show, no NAS titles on Movies / Shows, daily prestige collections, taste seed v2.
+- **v4.16.1** Tougher home-proxy health checks (late success counts, retries, mid-play re-check and seamless switch), stall recovery, larger direct buffer, Settings crash fix, playback diagnostics backed up to the NAS.
 - **v4.16** Quality floor, dedupe and junk clean-up, Curated / Categories / 🌐 Everything modes, category trim, Indian-content and Kids-content filters, per-profile vibe rows, implicit signals and diversity in the algorithm.
 
 ## Architecture

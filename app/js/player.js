@@ -43,6 +43,7 @@ PB.sess = pbNewSess();
 /* buffer seconds for this open: profile x session boost (boost only after repeated trouble) */
 function pbBufFor(live) {
   var B = PB.BUF[pbCfg().buf], a = live ? B.live : B.vod, k = PB.sess ? PB.sess.boost : 1;
+  if (pxCfg().on && PX.ok === false) k = Math.max(k, 1.5);
   return { play: Math.max(4, Math.round(a[0] * k)), resume: Math.max(4, Math.round(a[1] * k)), to: Math.round(B.to * Math.max(1, k)), gap: B.gap, refill: B.refill };
 }
 
@@ -68,33 +69,139 @@ function pbBadge(txt) {
   if (txt) { b.textContent = txt; b.style.display = "block"; } else b.style.display = "none";
 }
 
-/* ---------- 4.10: home buffering proxy (nfproxy on the NAS) ----------
-   When ON, every IPTV stream (live / movie / series) goes to the proxy instead of the provider; the proxy is
+/* ---------- 4.10/4.16.1 home buffering proxy (nfproxy on the NAS) ----------
+   When On, live / movie / series URLs are rewritten to the NAS; the proxy is then
    the only thing that talks to the provider (1-connection account). Addresses come from NF_CONFIG.proxyUrls
-   (config.js, not in git). If the proxy does not answer /health, NickFlix plays direct and says so. */
-var PX = { ok: null, at: 0, url: "" };
+   (config.js, not in git). 4.16.1: a late /health "ok" always marks the proxy up (a slow reply no
+   longer loses the race to a timeout); each address is given ~6 s with retries and backoff, and
+   one timeout never leaves it permanently down; health is re-checked every 20 s even during
+   playback; last-known-good is tried first and recently failed addresses last; if the proxy
+   returns while a title is playing direct, or a stall is detected, NickFlix closes the current
+   connection first and reopens through the proxy (VOD resumes a couple of seconds earlier; live rejoins). */
+var PX = { ok: null, at: 0, url: "", fails: 0, flipping: false, lastFail: {}, rt: null };
 function pxUrls() { try { return ((window.NF_CONFIG && NF_CONFIG.proxyUrls) || []).filter(function (u) { return /^https?:\/\//.test(u); }); } catch (e) { return []; } }
-function pxCfg() { var c = lsGet("nf_proxy", null) || {}, L = pxUrls(); return { on: !!c.on && L.length > 0, url: L.indexOf(c.url) >= 0 ? c.url : (L[0] || "") }; }
+function pxNorm(u) { return String(u || "").replace(/\/$/, ""); }
+function pxOrder() {
+  var L = pxUrls(), prefer = [], c = lsGet("nf_proxy", null) || {}, seen = {}, out = [];
+  if (PX.ok === true && PX.url) prefer.push(PX.url);
+  if (c.url) prefer.push(c.url);
+  function add(u) {
+    var n = pxNorm(u); if (!n || seen[n]) return;
+    var orig = null;
+    L.forEach(function (x) { if (pxNorm(x) === n) orig = x; });
+    if (!orig) return;
+    seen[n] = 1; out.push(orig);
+  }
+  prefer.forEach(add);
+  var rest = L.filter(function (u) { return !seen[pxNorm(u)]; });
+  rest.sort(function (a, b) { return (PX.lastFail[pxNorm(a)] || 0) - (PX.lastFail[pxNorm(b)] || 0); });
+  rest.forEach(add);
+  return out;
+}
+function pxCfg() {
+  var c = lsGet("nf_proxy", null) || {}, L = pxUrls(), ord = pxOrder();
+  var url = (c.url && L.indexOf(c.url) >= 0) ? c.url : (ord[0] || L[0] || "");
+  return { on: !!c.on && L.length > 0, url: url };
+}
 function pxSave(c) { lsSet("nf_proxy", { on: !!c.on, url: c.url }); }
+function pxHost() { return pxNorm((PX.ok === true && PX.url) ? PX.url : pxCfg().url); }
+function pxActive() { return pxCfg().on && PX.ok !== false; }
+function pxIsOurs(url) {
+  if (!url) return false;
+  if (PX.url && url.indexOf(pxNorm(PX.url)) === 0) return true;
+  return pxUrls().some(function (u) { return url.indexOf(pxNorm(u)) === 0; });
+}
+function pxIsProvider(url) { try { var b = base(); return !!(url && b && url.indexOf(b + "/") === 0); } catch (e) { return false; } }
+function pxDirectNow() { return !!(P.open && pxCfg().on && P.curURL && !pxIsOurs(P.curURL)); }
+function pxDirectBadge() {
+  var b = $("nf-px");
+  if (!b) {
+    b = document.createElement("div"); b.id = "nf-px";
+    b.style.cssText = "position:fixed;top:40px;left:60px;z-index:99999;padding:8px 16px;border-radius:20px;background:rgba(180,40,40,.82);color:#fff;font:600 20px/1.2 sans-serif;display:none;pointer-events:none";
+    document.body.appendChild(b);
+  }
+  if (pxDirectNow()) { b.textContent = "Playing direct  \u2013  home proxy skipped"; b.style.display = "block"; }
+  else b.style.display = "none";
+}
 function pxCheck(cb) {
-  var c = pxCfg(); if (!c.url) { PX.ok = null; if (cb) cb(null); return; }
-  var done = false, url = c.url.replace(/\/$/, "");
-  function fin(v) { if (done) return; done = true; PX.ok = v; PX.at = Date.now(); PX.url = url; if (cb) cb(v); }
-  setTimeout(function () { fin(false); }, 2500);
-  try { fetch(url + "/health", { cache: "no-store" }).then(function (r) { return r.text(); }).then(function (t) { fin(String(t).trim() === "ok"); }, function () { fin(false); }); } catch (e) { fin(false); }
+  var c = pxCfg();
+  if (!c.on) { PX.ok = null; if (cb) cb(null); return; }
+  var list = pxOrder();
+  if (!list.length) { PX.ok = null; if (cb) cb(null); return; }
+  var i = 0, finished = false;
+  function done(v) { if (finished) return; finished = true; if (cb) { var fn = cb; cb = null; fn(v); } }
+  function tryOne() {
+    if (i >= list.length) {
+      if (PX.ok !== true) { PX.ok = false; PX.at = Date.now(); pxRerender(); pxDirectBadge(); }
+      done(PX.ok === true);
+      pxScheduleRetry();
+      return;
+    }
+    var url = pxNorm(list[i++]), settled = false;
+    var to = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      PX.lastFail[url] = Date.now();
+      tryOne();
+    }, 6000);
+    try {
+      fetch(url + "/health", { cache: "no-store" }).then(function (r) { return r.text(); }).then(function (txt) {
+        if (String(txt).trim() !== "ok") {
+          if (!settled) { settled = true; clearTimeout(to); PX.lastFail[url] = Date.now(); tryOne(); }
+          return;
+        }
+        clearTimeout(to);
+        settled = true;
+        var was = PX.ok;
+        PX.ok = true; PX.at = Date.now(); PX.url = url; PX.fails = 0;
+        delete PX.lastFail[url];
+        clearTimeout(PX.rt);
+        var cc = pxCfg(); if (cc.on && cc.url !== url) { cc.url = url; pxSave(cc); }
+        pxRerender();
+        if (was !== true) pdiag("proxy-up", url.replace(/^https?:\/\//, ""));
+        done(true);
+        pxMaybePromote();
+      }, function () {
+        if (!settled) { settled = true; clearTimeout(to); PX.lastFail[url] = Date.now(); tryOne(); }
+      });
+    } catch (e) {
+      if (!settled) { settled = true; clearTimeout(to); PX.lastFail[url] = Date.now(); tryOne(); }
+    }
+  }
+  tryOne();
+}
+function pxScheduleRetry() {
+  clearTimeout(PX.rt);
+  if (!pxCfg().on || PX.ok === true) return;
+  PX.fails = Math.min((PX.fails || 0) + 1, 5);
+  var wait = [5000, 8000, 12000, 20000, 30000][PX.fails - 1] || 30000;
+  PX.rt = setTimeout(function () { if (pxCfg().on && PX.ok !== true) pxCheck(); }, wait);
 }
 function pxRerender(key) { try { if (OV.top() === ST && stCur() === "playback") { var li = ST.ln ? ST.ln.li : 0, ci = ST.ln ? ST.ln.ci : 0; renderSettings(key); if (!key && ST.ln) { ST.ln.li = li; ST.ln.ci = ci; if (ST.zone === "pane") lnFocus(ST.ln); } } } catch (e) {} }
-function pxActive() { var c = pxCfg(); return c.on && !(PX.ok === false && PX.url === c.url.replace(/\/$/, "")); }
 function pxRewrite(url) {
   if (!pxActive()) return url;
   var b = base(); if (url.indexOf(b + "/") !== 0) return url;
   var p = url.slice(b.length); if (!/^\/(live|movie|series)\//.test(p)) return url;
   if (/^\/live\//.test(p)) p = p.replace(/\.m3u8(\?|$)/, ".ts$1");   // the proxy always serves live as MPEG-TS
-  return pxCfg().url.replace(/\/$/, "") + p;
+  var h = pxHost(); if (!h) return url;
+  return h + p;
 }
-/* health: shortly after start, then every minute while nothing is playing (LAN only, never the provider) */
-setTimeout(function () { if (pxCfg().on) pxCheck(); }, 3000);
-setInterval(function () { if (!P.open && pxCfg().on) pxCheck(); }, 60000);
+function pxFlip(why) {
+  if (!P.open || PX.flipping) return;
+  PX.flipping = true;
+  pdiag("route", why || "flip");
+  try { pbReopen(why || "px-flip"); } catch (e) { PX.flipping = false; return; }
+  setTimeout(function () { PX.flipping = false; }, 2500);
+}
+function pxMaybePromote() {
+  pxDirectBadge();
+  if (!P.open || PX.ok !== true || PX.flipping) return;
+  if (!pxDirectNow()) return;
+  toastSafe("Switching to the home proxy\u2026");
+  pxFlip("proxy-up");
+}
+setTimeout(function () { if (pxCfg().on) pxCheck(); }, 800);
+setInterval(function () { if (pxCfg().on) pxCheck(); }, 20000);
 
 /* ---------- URL choice ---------- */
 liveURLs = function (it) {
@@ -125,7 +232,7 @@ function pbFmtOf(url) { return /\.m3u8(\?|$)/.test(url) ? "hls" : /\.ts(\?|$)/.t
 /* ---------- clean stop ---------- */
 var _stopMedia46 = stopMedia;
 stopMedia = function () {
-  clearTimeout(PB.prepT); clearInterval(PB.wdT); PB.wdT = null; pbRefillEnd(true);
+  clearTimeout(PB.prepT); clearTimeout(PB.bwT); PB.bwT = null; clearInterval(PB.wdT); PB.wdT = null; pbRefillEnd(true);
   var had = false; try { had = P.useAV && avOK() && webapis.avplay.getState() !== "NONE"; } catch (e) {}
   _stopMedia46();
   if (had) PB.lastClose = Date.now();
@@ -143,13 +250,13 @@ playURL = function (url) {
 };
 function pbOpen(url, gen) {
   var resume = P.resume, live = !P.vod, BF = pbBufFor(live);
-  P.curURL = url; PB.lastT = -1; PB.lastMove = Date.now(); PB.bufAt = 0;
+  P.curURL = url; PB.lastT = -1; PB.lastMove = Date.now(); PB.bufAt = 0; try { pxDirectBadge(); } catch (ePx) {}
   if (!avOK()) {   // browser / emulator fallback: keep the 4.6 HTML5 path, add stall handling
     P.useAV = false; var v = $("video"); v.classList.remove("off");
     v.onplaying = function () { if (gen !== PB.gen) return; if (!P.started) { pbGrace(12000); try { setTimeout(function () { auAuto(0); }, 300); } catch (eA) {} } P.started = true; PB.tries = 0; if (!PB.rfT) pbBadge(""); osd("", null, false); };
     v.onloadedmetadata = function () { if (resume > 0) { try { v.currentTime = resume / 1000; } catch (e5) {} resume = 0; } };
-    v.onwaiting = function () { if (gen !== PB.gen) return; PB.bufAt = PB.bufAt || Date.now(); if (P.started && Date.now() > PB.graceUntil && !PB.bufCounted) { PB.bufCounted = true; pbStall(gen); } osd("Buffering\u2026", null, true); };
-    v.oncanplaythrough = function () { if (gen !== PB.gen || !PB.bufAt) return; PB.bufAt = 0; var c = PB.bufCounted; PB.bufCounted = false; if (c) pbStallEnd(gen); };
+    v.onwaiting = function () { if (gen !== PB.gen) return; PB.bufAt = PB.bufAt || Date.now(); if (P.started && Date.now() > PB.graceUntil && !PB.bufCounted) { PB.bufCounted = true; pbStall(gen); } pbBufWatch(gen); osd("Buffering\u2026", null, true); };
+    v.oncanplaythrough = function () { if (gen !== PB.gen || !PB.bufAt) return; PB.bufAt = 0; var c = PB.bufCounted; PB.bufCounted = false; clearTimeout(PB.bwT); if (c) pbStallEnd(gen); };
     v.onerror = function () { if (gen === PB.gen) pbTrouble("error", "video error"); };
     v.onended = function () { if (gen !== PB.gen) return; if (live) pbTrouble("ended-live"); else onEnded(); };
     v.src = url; var pr; try { pr = v.play(); } catch (e2) {} if (pr && pr.catch) pr.catch(function () {});
@@ -160,9 +267,9 @@ function pbOpen(url, gen) {
   try {
     av.open(url);
     av.setListener({
-      onbufferingstart: function () { if (gen !== PB.gen) return; PB.bufAt = Date.now(); PB.bufCounted = false; if (P.started) { if (Date.now() > PB.graceUntil) { PB.bufCounted = true; pdiag("stall"); pbStall(gen); } osd("Refilling buffer\u2026", null, true); } },
+      onbufferingstart: function () { if (gen !== PB.gen) return; PB.bufAt = Date.now(); PB.bufCounted = false; if (P.started) { if (Date.now() > PB.graceUntil) { PB.bufCounted = true; pdiag("stall"); pbStall(gen); } osd("Refilling buffer\u2026", null, true); } pbBufWatch(gen); },
       onbufferingprogress: function (p) { if (gen !== PB.gen) return; if (P.started) osd("Refilling buffer " + p + "%", null, true); else if (!PB.tries) osd("Building buffer " + p + "%", live ? "Starting " + PB.BUF[pbCfg().buf].lag + " behind live for smoother playback" : null, true); },
-      onbufferingcomplete: function () { if (gen !== PB.gen) return; var was = PB.bufAt && P.started && PB.bufCounted; if (was) pdiag("stall-end", Math.round((Date.now() - PB.bufAt) / 1000) + "s"); PB.bufAt = 0; PB.bufCounted = false; PB.lastMove = Date.now(); osd("", null, false); if (was) pbStallEnd(gen); },
+      onbufferingcomplete: function () { if (gen !== PB.gen) return; var was = PB.bufAt && P.started && PB.bufCounted; if (was) pdiag("stall-end", Math.round((Date.now() - PB.bufAt) / 1000) + "s"); PB.bufAt = 0; PB.bufCounted = false; clearTimeout(PB.bwT); PB.lastMove = Date.now(); osd("", null, false); if (was) pbStallEnd(gen); },
       onstreamcompleted: function () { if (gen !== PB.gen) return; if (live) pbTrouble("ended-live"); else onEnded(); },
       oncurrentplaytime: function () {},
       onerror: function (e) { if (gen === PB.gen) pbTrouble("error", String(e)); },
@@ -182,7 +289,7 @@ function pbOpen(url, gen) {
         av.play(); P.started = true; PB.lastMove = Date.now(); pbGrace(resume > 0 ? 15000 : 12000);
         if (live) { var f = pbFmtOf(url); if (PB.okFmt[P.item.id] !== f) { PB.okFmt[P.item.id] = f; lsSet("nf_okfmt", PB.okFmt); } }
         if (PB.tries) { pdiag("recovered", "after " + PB.tries); osd("Reconnected", null, false); } else if (resume > 0) {} else osd("", null, false);
-        PB.tries = 0; pbBadge(""); pbProbe(av, url); try { auAuto(0); } catch (eA) {}
+        PB.tries = 0; pbBadge(""); try { pxDirectBadge(); } catch (ePx2) {} pbProbe(av, url); try { auAuto(0); } catch (eA) {}
         if (resume > 0) { try { av.seekTo(resume, function () { osd("Resumed at " + fmtTime(resume), null, false); }, function () {}); } catch (e3) {} }
       } catch (e1) { pbTrouble("error", String(e1)); }
     }, function (err) { if (gen === PB.gen) { clearTimeout(PB.prepT); pbTrouble("error", err && err.name ? err.name : String(err)); } });
@@ -206,7 +313,11 @@ function pbWatch(gen) {
       return;
     }
     var limit = Math.max(P.vod ? 30 : 15, pbBufFor(!P.vod).to + 8) * 1000;   // frozen this long while "playing" or buffering
-    if (Date.now() - PB.lastMove > limit) { pdiag("frozen", Math.round((Date.now() - PB.lastMove) / 1000) + "s"); pbTrouble("frozen"); }
+    if (Date.now() - PB.lastMove > limit) {
+      pdiag("frozen", Math.round((Date.now() - PB.lastMove) / 1000) + "s");
+      if (pxCfg().on && !pxIsOurs(P.curURL || "") && PX.ok === true) { pxFlip("frozen-to-proxy"); return; }
+      pbTrouble("frozen");
+    }
   }, 2000);
 }
 
@@ -223,7 +334,7 @@ function pbTrouble(kind, why) {
   // never-started + hard format errors: go straight to the alternate URL (old 4.6 behaviour)
   if (!P.started && /NOT_SUPPORTED|INVALID_URI|NO_SUCH_FILE/.test(why || "") && P.ui < P.urls.length - 1) { P.ui++; playURL(P.urls[P.ui]); return; }
   PB.tries++;
-  if (PB.tries === 2 && pxActive() && /^https?:\/\//.test(P.curURL || "") && P.curURL.indexOf(pxCfg().url.replace(/\/$/, "")) === 0) {
+  if (PB.tries === 2 && pxIsOurs(P.curURL || "")) {
     pxCheck(function (ok) { if (ok === false && P.open) { pdiag("proxy-down", ""); toastSafe("Home proxy not answering \u2013 playing direct"); if (!P.vod) { P.urls = liveURLs(P.item); P.ui = 0; } } });
   }
   var max = P.vod ? 4 : PB.maxTries;
@@ -269,6 +380,32 @@ function pbStall(gen) {
   S.st.push(now); S.st = S.st.filter(function (t) { return now - t < 600000; });
   S.lastStall = now;
   if (!P.vod) pbFmtNote(pbFmtOf(P.curURL || ""), "b");
+  if (pxCfg().on && P.curURL && !pxIsOurs(P.curURL) && PX.ok === true && !PX.flipping) {
+    pdiag("stall-to-proxy", "");
+    pxFlip("stall-to-proxy");
+  }
+}
+function pbBufWatch(gen) {
+  clearTimeout(PB.bwT);
+  if (!PB.bufAt) return;
+  PB.bwT = setTimeout(function () {
+    if (gen !== PB.gen || !P.open || !PB.bufAt) return;
+    if (Date.now() - PB.bufAt < 8000) return;
+    pdiag("buf-long", Math.round((Date.now() - PB.bufAt) / 1000) + "s");
+    if (pxCfg().on && !pxIsOurs(P.curURL || "")) {
+      if (PX.ok === true) { pxFlip("buf-long"); return; }
+      pxCheck(function (ok) { if (ok && P.open && gen === PB.gen) pxFlip("buf-long"); else pbRecoverLong(gen); });
+      return;
+    }
+    pbRecoverLong(gen);
+  }, 9000);
+}
+function pbRecoverLong(gen) {
+  if (gen !== PB.gen || !P.open) return;
+  PB.sess.boost = Math.min(1.75, (PB.sess.boost || 1) + 0.25);
+  var n = (PB.sess.rec || 0) + 1; PB.sess.rec = n;
+  if (n > 6) { pdiag("gaveup-recover", "buf-long"); return; }
+  pxFlip("buf-long-reopen");
 }
 function pbStallEnd(gen) {
   var S = PB.sess, now = Date.now();
@@ -332,6 +469,11 @@ function pbEscalate(inTrouble) {
   if (!P.open || !pbTroubled() || now - S.lastEsc < 180000) return false;
   S.lastEsc = now; S.esc++;
   var url = P.curURL || "", f = pbFmtOf(url);
+  // 0) playing direct while the home proxy is (or just came) up: switch to it
+  if (pxCfg().on && url && !pxIsOurs(url)) {
+    if (PX.ok === true) return pbStep(inTrouble, "Switching to the home proxy", "stall-to-proxy");
+    pxCheck(function (ok) { if (ok && P.open) pxFlip("stall-to-proxy"); });
+  }
   // 1) lower bitrate cap, when the provider stream offers more than one
   if (S.rates && S.rates.length > 1 && f === "hls") {
     var cur = S.cap || S.rates[S.rates.length - 1], lower = S.rates.filter(function (r) { return r < cur; });
@@ -413,9 +555,11 @@ togglePause = function () {
 };
 var _closePlayer46 = closePlayer;
 closePlayer = function () {
-  ++PB.gen; clearTimeout(PB.rcT); clearTimeout(PB.zapT); clearInterval(PB.wdT); pbRefillEnd(true); pbBadge(""); P.dead = false; lsSet("nf_fmtstat", PB.fs);
+  ++PB.gen; clearTimeout(PB.rcT); clearTimeout(PB.zapT); clearTimeout(PB.bwT); clearInterval(PB.wdT); pbRefillEnd(true); pbBadge(""); P.dead = false; lsSet("nf_fmtstat", PB.fs);
+  try { var bx = $("nf-px"); if (bx) bx.style.display = "none"; } catch (ePx3) {}
   _closePlayer46();
   setTimeout(pbResumeBackground, 1500);
+  try { if (typeof bkSoon === "function") bkSoon(8000); } catch (eBk) {}
 };
 
 /* ---------- pause background fetches while playing ---------- */
@@ -466,7 +610,7 @@ function stPlayback(inner, ln) {
   var pst = !pc.on ? "" : PX.ok === true ? "  \u2713 reachable" : PX.ok === false ? "  \u2717 not reachable \u2013 playing direct" : "  (checking\u2026)";
   var l3 = ce("div", "s-line"), b3 = chip("Home buffering proxy: " + (!pl.length ? "not set up" : pc.on ? "On" + pst : "Off"),
     !pl.length ? "Add proxyUrls to config.js once nfproxy is installed on the NAS." :
-    pc.on ? "All live TV, movies and shows stream through " + pc.url.replace(/^https?:\/\//, "") + ". The NAS keeps a 20 s+ cushion and reconnects to the provider by itself, so most provider drops never reach the TV. The NAS is then the only thing talking to the provider." :
+    pc.on ? "All live TV, movies and shows stream through " + pc.url.replace(/^https?:\/\//, "") + ". The NAS keeps a 20 s+ cushion and reconnects to the provider by itself, so most provider drops never reach the TV. NickFlix keeps checking the proxy every 20 s even while you watch, and will switch over (or back) by itself if a stream stalls. A small badge appears if a title has to play direct." :
     "Off \u2013 the TV connects to the provider directly. Turn on once nfproxy is running on the NAS (" + pc.url.replace(/^https?:\/\//, "") + ").", true, null, "wide act");
   b3._key = "pb:px"; b3._act = function () { var cc = pxCfg(); if (!pxUrls().length) { toast("Proxy not set up in config.js"); return; } cc.on = !cc.on; pxSave(cc); PX.ok = null; renderSettings("pb:px"); toast("Home proxy: " + (cc.on ? "On" : "Off")); if (cc.on) pxCheck(function () { pxRerender("pb:px"); }); };
   l3.appendChild(b3); var it3 = [b3];
@@ -477,7 +621,7 @@ function stPlayback(inner, ln) {
   }
   inner.appendChild(l3); lnAdd(ln, l3, it3);
   if (pc.on && PX.ok === null) pxCheck(function () { pxRerender(null); });
-  inner.appendChild(ce("div", "s-note", "If stalls keep happening on a channel, NickFlix steps down by itself for the rest of that viewing: a lower bitrate if the provider offers one, then a lower-quality copy of the channel (e.g. HD instead of FHD), then the other stream format, then an even deeper buffer. It shows a short message when it does. Connection drops still reconnect automatically."));
+  inner.appendChild(ce("div", "s-note", "If a title is playing direct, NickFlix will switch to the home proxy as soon as it is reachable, or if the picture stalls. If stalls keep happening, it then steps down by itself: a lower bitrate if the provider offers one, then a lower-quality copy of the channel (e.g. HD instead of FHD), then the other stream format, then an even deeper buffer. It always closes the old connection before opening a new one. Connection drops still reconnect automatically."));
   var s = pdiagSummary(24);
   inner.appendChild(ce("div", "s-note", "Last 24 h on this TV: " + s.stall + " stalls, " + s.refill + " buffer refills, " + s.rc + " auto-reconnects, " + s.down + " quality step-downs, " + s.end + " provider drops, " + s.fail + " gave up"));
 }

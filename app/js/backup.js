@@ -7,8 +7,8 @@
    and the NAS has a real backup, everything is restored automatically and the app reloads.
    A fresh default state is marked "default" and never replaces a real backup (the proxy enforces this too). */
 "use strict";
-var BK_KEY = /^nf_(profiles|p_[A-Za-z0-9_]+|st_cat|intro|mini|mini_live|proxy|play|okfmt|fmtstat|nasseen|nas_base)$/;
-var BK_QUIET = /^nf_(fmtstat|okfmt|nasseen)$/;          // copied, but do not trigger a copy on their own
+var BK_KEY = /^nf_(profiles|p_[A-Za-z0-9_]+|st_cat|intro|mini|mini_live|proxy|play|pdiag|okfmt|fmtstat|nasseen|nas_base)$/;
+var BK_QUIET = /^nf_(fmtstat|okfmt|nasseen|pdiag)$/;          // copied, but do not trigger a copy on their own
 var BK = { t: null, busy: false, debounce: 30000, every: 10 * 60000, remote: null, url: "" };
 function bkMeta() { return lsGet("nf_bk_meta", null) || {}; }
 function bkSetMeta(m) { var o = bkMeta(); for (var k in m) o[k] = m[k]; try { localStorage.setItem("nf_bk_meta", JSON.stringify(o)); } catch (e) {} return o; }
@@ -165,7 +165,13 @@ function bkTouch(k) { if (BK_KEY.test(k) && !BK_QUIET.test(k)) bkSoon(); }
   var orig = lsSet;
   lsSet = function (k, v) { var r = orig(k, v); try { bkTouch(k); } catch (e) {} return r; };
 })();
-function bkFetch(cb) { bkReq("GET", "/backup/profiles", null, function (st, j, u) { if (st === 200 && j && j.keys) { BK.remote = j.meta || null; cb(j, u); } else { if (st === 404) BK.remote = { none: true }; cb(null, u, st); } }); }
+function bkFetch(cb) {
+  if (!bkUrls().length) { BK.remote = { none: true, nouser: 1 }; if (cb) cb(null, "", -1); return; }
+  bkReq("GET", "/backup/profiles", null, function (st, j, u) {
+    if (st === 200 && j && j.keys) { BK.remote = j.meta || null; if (cb) cb(j, u); }
+    else { BK.remote = BK.remote || { none: true, st: st }; if (st === 404) BK.remote = { none: true }; if (cb) cb(null, u, st); }
+  });
+}
 /* replace this TV's user state with a backup and reload */
 function bkApply(bk) {
   var keys = bk.keys || {}, n = 0;
