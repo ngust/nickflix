@@ -36,6 +36,7 @@ See [CHANGELOG.md](CHANGELOG.md) for details.
 - **v4.12–4.13** Profile backup (TV file + NAS) with auto-restore; audio language selection.
 - **v4.14** Taste seed for the Nick profile, cast/director affinity, 👎 / 👍 / 👍👍 ratings (details page + player), rotating themed rows and a daily mix, News (Canada / US / World) on the TV hub.
 - **v4.15** 🚫 Never show, no NAS titles on Movies / Shows, daily prestige collections, taste seed v2.
+- **v4.17** Pause bar with time left and end time, hold-to-seek that speeds up the longer you hold (10 s → 5 min steps, one seek on release), cleaner Live TV ("Now on" dock, player info card, in-player channel list), six shuffled intro styles, typo-tolerant search with recents and 🎤 voice via the Samsung TV keyboard / voice assistant.
 - **v4.16.1** Tougher home-proxy health checks (late success counts, retries, mid-play re-check and seamless switch), stall recovery, larger direct buffer, Settings crash fix, playback diagnostics backed up to the NAS.
 - **v4.16** Quality floor, dedupe and junk clean-up, Curated / Categories / 🌐 Everything modes, category trim, Indian-content and Kids-content filters, per-profile vibe rows, implicit signals and diversity in the algorithm.
 
@@ -46,7 +47,7 @@ See [CHANGELOG.md](CHANGELOG.md) for details.
 |---|---|
 | `js/config.js` | **Your** provider login + NAS address (not in git; copy `config.example.js`) |
 | `js/core.js` | localStorage helpers, account, Xtream API (`player_api.php`), category loading |
-| `js/intro.js` | Intro animation + generated sound |
+| `js/intro.js` | Intro animation (6 shuffled styles, 4.17) + generated sound |
 | `js/mini.js` | Mini intro before shows |
 | `js/motor.js` | Motorsports rows, rally row, significance-ranked Live Events |
 | `js/logos_idx.js`, `js/logos.js` | Channel-logo index and logo plates |
@@ -62,7 +63,9 @@ See [CHANGELOG.md](CHANGELOG.md) for details.
 | `js/screens.js` | Settings, profile picker/editor, avatar picker, keys, boot |
 | `js/player.js` | Playback layer (4.7 + 4.10): buffer profiles, pause-and-refill, step-down, reconnect, watchdog, format learning, home-proxy routing, diagnostics, Settings › Playback |
 | `proxy/` | `nfproxy.py` home buffering proxy for a NAS (Docker / Container Station or native), see `proxy/README.md` |
-| `js/scrub.js` | 4.7 Netflix-style scrubbing and media-key registration |
+| `js/scrub.js` | 4.7 Netflix-style scrubbing and media-key registration; 4.17 timer-driven hold-to-seek ramp + pause bar |
+| `js/livetv417.js` | 4.17 Live TV "Now on" dock, player info card, in-player channel list |
+| `js/search417.js` | 4.17 typo-tolerant search ranking, recents, voice key (Samsung IME) + Voice Interaction hook |
 | `js/picks.js` | 4.11 Today's picks rows and the Surprise me slot machine |
 | `js/taste.js` | 4.14 taste seed (Nick), people (cast/director) affinity, ratings store, `tasteBoost` / daily `tsMix` |
 | `js/rate.js` | 4.14 rating buttons on the details page and the player Rate panel (▼ / GREEN) |

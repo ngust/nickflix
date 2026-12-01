@@ -3,15 +3,33 @@
    | 0.80 "DUM" punch, flash, shockwave, glow bloom, light sweep | 0.9-2.5 slow push-in while light ribbons
    rise behind the logo | 2.5-3.9 camera dives through the logo into a tunnel of light ribbons | 4.1-4.4 fade.
    All visuals are CSS animations (GPU transform/opacity only). Sound is synthesized at runtime with Web Audio
-   (original two-hit "ta-dum" + chord bloom + ribbon whoosh); nothing is sampled. Any key skips. */
+   (original two-hit "ta-dum" + chord bloom + ribbon whoosh); nothing is sampled. Any key skips.
+   4.17: six styles share the same "ta-dum" timing (hit 0.38 s, boom 0.80 s, fade 4.1 s) and are shuffled on every
+   launch, never the same one twice in a row (last one kept in localStorage nf_intro_v):
+     tunnel (the 4.8 dive)  stripes (light curtain)  neon (sign flickers on)  warp (hyperspace)  glitch (RGB split)
+     embers (sparks gather into the logo, then burst). localStorage nf_intro_style = one name pins a style. */
 "use strict";
 var NFI = { on: false, ctx: null, t: [], el: null, LEN: 4.4 };
 function introEnabled() { try { return localStorage.getItem("nf_intro") !== "0"; } catch (e) { return true; } }
 function introLog(s) { try { console.log("NFINTRO " + s); localStorage.setItem("nf_intro_last", new Date().toISOString() + " " + s); } catch (e) {} }
 var NFI_COLS = ["#e50914", "#ff3b1f", "#ff6a1a", "#ffb03a", "#ffd27a", "#ff2d6f", "#c21a7a", "#7a2cff", "#3d7bff", "#ff8a3d"];
 function introRand(seed) { var s = seed; return function () { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
-function introBuild() {
-  var root = document.createElement("div"); root.id = "intro";
+var NFI_VARIANTS = ["tunnel", "stripes", "neon", "warp", "glitch", "embers"];
+/* shuffle with no immediate repeat; rnd is injectable for tests */
+function introPick(rnd) {
+  rnd = rnd || Math.random;
+  var pin = "", last = "";
+  try { pin = localStorage.getItem("nf_intro_style") || ""; last = localStorage.getItem("nf_intro_v") || ""; } catch (e) {}
+  if (NFI_VARIANTS.indexOf(pin) >= 0) return pin;
+  var pool = NFI_VARIANTS.filter(function (v) { return v !== last; });
+  var v = pool[Math.min(pool.length - 1, Math.floor(rnd() * pool.length))];
+  try { localStorage.setItem("nf_intro_v", v); } catch (e2) {}
+  return v;
+}
+function introBuild(variant) {
+  variant = variant || "tunnel";
+  if (variant !== "tunnel" && INTRO_V[variant]) { var r0 = document.createElement("div"); r0.id = "intro"; r0.className = "v-" + variant; INTRO_V[variant](r0); return r0; }
+  var root = document.createElement("div"); root.id = "intro"; root.className = "v-tunnel";
   root.innerHTML =
     '<div class="ni-bgglow"></div>' +
     '<div class="ni-world"><div class="ni-tunnel"></div></div>' +
@@ -39,6 +57,52 @@ function introBuild() {
   }
   return root;
 }
+/* ---------- 4.17 extra styles (DOM only; all motion is CSS, see style.css "intro styles") ---------- */
+function niDiv(cls, parent, css) { var d = document.createElement("div"); d.className = cls; if (css) d.style.cssText = css; if (parent) parent.appendChild(d); return d; }
+var INTRO_V = {
+  stripes: function (root) {
+    var w = niDiv("st-wrap", root), R = introRand(1337), n = 30;
+    for (var i = 0; i < n; i++) {
+      var c = NFI_COLS[Math.floor(R() * NFI_COLS.length)], c2 = NFI_COLS[Math.floor(R() * NFI_COLS.length)];
+      var b = niDiv("st-bar " + (i % 2 ? "up" : "dn"), w, "left:" + Math.round(i * 1920 / n) + "px;width:" + Math.ceil(1920 / n + 1) + "px;" +
+        "background:linear-gradient(180deg," + c + "," + c2 + ");animation-delay:" + (i * 0.011).toFixed(3) + "s," + (0.8 + Math.abs(i - n / 2) * 0.012).toFixed(3) + "s");
+    }
+    niDiv("st-glow", root); niDiv("ni-logo st-logo", root); niDiv("st-line", root); niDiv("ni-flash", root); niDiv("ni-vig", root);
+  },
+  neon: function (root) {
+    niDiv("ne-bg", root); niDiv("ne-floor", root); niDiv("ne-glow", root); niDiv("ni-logo ne-logo", root);
+    var sh = niDiv("ni-logo ne-sheen", root); niDiv("", sh);
+    niDiv("ni-logo ne-refl", root); niDiv("ne-scan", root); niDiv("ni-vig", root);
+  },
+  warp: function (root) {
+    var f = niDiv("wa-field", root), R = introRand(2024);
+    for (var i = 0; i < 130; i++) {
+      var a = Math.round(R() * 360), o = niDiv("wa-o", f, "transform:rotate(" + a + "deg)");
+      var c = R() < 0.25 ? NFI_COLS[Math.floor(R() * NFI_COLS.length)] : "#fff6e6";
+      niDiv("wa-s", o, "background:linear-gradient(180deg,rgba(255,255,255,0)," + c + ");animation-delay:" + (R() * 0.9).toFixed(2) + "s;animation-duration:" + (0.55 + R() * 0.5).toFixed(2) + "s");
+    }
+    niDiv("wa-core", root); niDiv("ne-glow wa-glow", root); niDiv("ni-logo wa-logo", root); niDiv("ni-ring wa-ring", root); niDiv("ni-flash", root); niDiv("ni-vig", root);
+  },
+  glitch: function (root) {
+    niDiv("gl-bg", root);
+    niDiv("ni-logo gl-mask gl-c", root); niDiv("ni-logo gl-mask gl-r", root); niDiv("ni-logo gl-main", root);
+    for (var i = 0; i < 6; i++) { var t = i * 64; niDiv("ni-logo gl-sl s" + i, root, "clip-path:inset(" + t + "px 0 " + Math.max(0, 383 - t - 64) + "px 0);-webkit-clip-path:inset(" + t + "px 0 " + Math.max(0, 383 - t - 64) + "px 0)"); }
+    niDiv("gl-bar b1", root); niDiv("gl-bar b2", root); niDiv("ne-scan gl-scan", root); niDiv("ni-flash", root); niDiv("ni-vig", root);
+  },
+  embers: function (root) {
+    var R = introRand(911), f = niDiv("em-field", root);
+    niDiv("ne-glow em-glow", root); niDiv("ni-logo em-logo", root);
+    for (var i = 0; i < 110; i++) {
+      var a = R() * Math.PI * 2, d0 = 700 + R() * 600, tx = Math.round(R() * 1080 - 540), ty = Math.round(R() * 330 - 165);
+      var x0 = Math.round(Math.cos(a) * d0), y0 = Math.round(Math.sin(a) * d0 * 0.6), d2 = 300 + R() * 900;
+      var x2 = Math.round(tx + Math.cos(a + 3.1) * d2), y2 = Math.round(ty + Math.sin(a + 3.1) * d2 * 0.7), sz = 6 + Math.round(R() * 12);
+      var c = NFI_COLS[Math.floor(R() * 6)];
+      niDiv("em-p", f, "width:" + sz + "px;height:" + sz + "px;margin:" + (-sz / 2) + "px 0 0 " + (-sz / 2) + "px;background:radial-gradient(circle,#fff8e0 0%," + c + " 45%,rgba(0,0,0,0) 72%);" +
+        "--x0:" + x0 + "px;--y0:" + y0 + "px;--x1:" + tx + "px;--y1:" + ty + "px;--x2:" + x2 + "px;--y2:" + y2 + "px;animation-delay:" + (R() * 0.18).toFixed(2) + "s," + (0.8 + R() * 0.12).toFixed(2) + "s");
+    }
+    niDiv("ni-ring em-ring", root); niDiv("ni-flash", root); niDiv("ni-vig", root);
+  }
+};
 /* ---------- sound: synth graph usable by a live AudioContext or an OfflineAudioContext ---------- */
 function introSynth(ctx, out, t0) {
   var sr = ctx.sampleRate;
@@ -131,7 +195,8 @@ function playIntro(opts) {
   opts = opts || {};
   if (!opts.force && !introEnabled()) { introLog("disabled"); return; }
   NFI.on = true;
-  var el = introBuild(); NFI.el = el; document.body.appendChild(el);
+  var v = opts.variant || introPick(); NFI.v = v; introLog("style=" + v);
+  var el = introBuild(v); NFI.el = el; document.body.appendChild(el);
   window.addEventListener("keydown", introKey, true);
   if (!opts.silent) { try { introSound(); } catch (e) { introLog("audio=error " + e); } }
   void el.offsetWidth; el.classList.add("ni-go");

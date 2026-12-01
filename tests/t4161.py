@@ -115,7 +115,7 @@ def main():
         }''')
         rec_errs = [e for e in errs if "Maximum call stack" in e or "too much recursion" in e.lower()]
         check("A_no_recursion", not rec_errs and about.get("cat") == "app", {"about": about, "rec": rec_errs, "pageerrors": errs[-3:]})
-        check("A_version", "4.16.1" in (about.get("about") or ""), about.get("about"))
+        check("A_version", bool(__import__("re").search(r"NickFlix 4\.(1[6-9]|[2-9]\d)", about.get("about") or "")), about.get("about"))
 
         # --- B: pdiag is in the backup key set, quietly ---
         bk = ev('()=>({key:BK_KEY.test("nf_pdiag"), quiet:BK_QUIET.test("nf_pdiag"), play:BK_KEY.test("nf_play")})')

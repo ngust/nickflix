@@ -582,3 +582,171 @@ body.playing #slot{visibility:hidden}
 .btn.f{transform:scale(1.04)}
 .who-p.f img{box-shadow:0 10px 40px rgba(0,0,0,.6)}
 #profile-inner .btn{font-size:30px}
+
+/* ---------- 4.17 Live TV: "Now on" dock, player info card, channel list ---------- */
+.lv-live{display:inline-block;padding:4px 12px;border-radius:6px;background:#e50914;color:#fff;font:800 20px/1.2 sans-serif;letter-spacing:1px;margin-right:16px;vertical-align:middle}
+.lv-bar{height:8px;border-radius:4px;background:rgba(255,255,255,.22);overflow:hidden;flex:1}
+.lv-bar div{height:100%;background:linear-gradient(90deg,#e50914,#ff6a3d);border-radius:4px}
+#lv-dock{position:fixed;left:0;bottom:0;width:1920px;height:206px;z-index:40;display:flex;align-items:center;box-sizing:border-box;padding:18px 72px 22px;
+  background:linear-gradient(0deg,rgba(8,8,12,.98) 0%,rgba(8,8,12,.94) 70%,rgba(8,8,12,0) 100%);border-top:1px solid rgba(255,255,255,.06)}
+#lv-dock.hidden,body.playing #lv-dock{display:none}
+#lv-dock .lvd-logo{width:236px;height:138px;flex:none;margin-right:34px}
+.lv-logo .art,.lvp-logo .art{border-width:0!important;border-radius:12px;width:100%!important;height:100%!important;box-sizing:border-box}
+.lv-logo{width:100%;height:100%}
+.lv-logo .art img{padding:14px 20px!important}
+#lv-dock .lvd-main{flex:1;min-width:0}
+#lv-dock .lvd-ch{font:600 26px/1.2 sans-serif;color:#ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lv-dock .lvd-cat{color:#888;margin-left:18px;font-size:22px}
+#lv-dock .lvd-now{font:800 44px/1.25 sans-serif;color:#fff;margin:8px 0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lv-dock.noepg .lvd-now{color:#999;font-weight:600;font-size:34px}
+#lv-dock .lvd-time{display:flex;align-items:center;gap:20px;font:600 24px/1 sans-serif;color:#ccc;max-width:980px}
+#lv-dock.noepg .lvd-time{display:none}
+#lv-dock .lvd-next{width:460px;flex:none;margin-left:40px;padding-left:30px;border-left:2px solid rgba(255,255,255,.14)}
+.lvd-nl{font:800 18px/1 sans-serif;letter-spacing:2px;color:#FFD400;margin-bottom:10px}
+#lv-dock .lvd-nt,#osd-live .lvo-nt{font:700 30px/1.25 sans-serif;color:#eee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lv-dock .lvd-ns,#osd-live .lvo-ns{font:500 22px/1.4 sans-serif;color:#999}
+#lv-dock .lvd-hint{position:absolute;right:72px;top:8px;font:600 20px/1 sans-serif;color:#777}
+body.lv-docked #rows{padding-bottom:220px}
+/* player info card (live) */
+#osd-live{display:flex;align-items:center;margin-bottom:14px}
+#osd.lvmode #osd-title,#osd.lvmode #osd-epg{display:none}
+#osd-live .lvo-logo{width:260px;height:152px;flex:none;margin-right:36px}
+#osd-live .lvo-main{flex:1;min-width:0}
+#osd-live .lvo-ch{font:700 30px/1.2 sans-serif;color:#eee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#osd-live .lvo-num{display:inline-block;min-width:60px;padding:4px 12px;margin-right:16px;border-radius:6px;background:rgba(255,255,255,.16);font:800 22px/1.2 sans-serif;text-align:center;vertical-align:middle}
+#osd-live .lvo-num:empty{display:none}
+#osd-live .lvo-clock{float:right;color:#bbb;font-weight:600}
+#osd-live .lvo-now{font:800 52px/1.2 sans-serif;color:#fff;margin:10px 0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#osd-live.noepg .lvo-now{color:#aaa;font-size:36px;font-weight:600}
+#osd-live .lvo-time{display:flex;align-items:center;gap:22px;font:600 26px/1 sans-serif;color:#ddd;max-width:1000px}
+#osd-live.noepg .lvo-time{display:none}
+#osd-live .lvo-next{width:480px;flex:none;margin-left:40px;padding-left:30px;border-left:2px solid rgba(255,255,255,.16)}
+/* channel list panel in the player */
+#lv-panel{position:absolute;left:0;top:0;width:820px;height:1080px;z-index:99980;background:linear-gradient(90deg,rgba(6,6,10,.97) 0%,rgba(6,6,10,.93) 82%,rgba(6,6,10,0) 100%);
+  box-sizing:border-box;padding:56px 70px 40px 60px;transform:translateX(-860px);transition:transform .22s ease-out;font-family:sans-serif;color:#fff}
+#lv-panel.open{transform:translateX(0)}
+.lvp-h{font:800 40px/1 sans-serif;margin-bottom:28px;display:flex;justify-content:space-between;align-items:baseline}
+.lvp-c{font:600 24px/1 sans-serif;color:#999}
+.lvp-row{display:flex;align-items:center;height:104px;margin-bottom:10px;padding:0 18px;border-radius:14px;border:4px solid transparent;background:rgba(255,255,255,.04)}
+.lvp-row.f{border-color:#FFD400;background:rgba(255,212,0,.10)}
+.lvp-row.cur .lvp-name{color:#ff6a3d}
+.lvp-num{width:56px;font:700 24px/1 sans-serif;color:#888;flex:none}
+.lvp-logo{width:118px;height:70px;flex:none;margin-right:22px}
+.lvp-logo .art img{padding:6px 10px!important}
+.lvp-m{flex:1;min-width:0}
+.lvp-name{font:700 28px/1.2 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lvp-now{font:500 22px/1.3 sans-serif;color:#bbb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:2px 0 6px}
+.lvp-row .lv-bar{height:5px}
+.lvp-tag{flex:none;margin-left:14px;font:800 16px/1 sans-serif;letter-spacing:1px;color:#ff6a3d}
+.lvp-hint{position:absolute;left:60px;bottom:36px;font:500 22px/1 sans-serif;color:#999}
+/* clearer card guide text on TV pages */
+.epg-now{font-size:21px;font-weight:600}
+.epg-bar div{background:linear-gradient(90deg,#e50914,#ff6a3d)}
+
+/* ---------- 4.17 search ---------- */
+.search-left{position:relative}
+#search-inp{position:absolute;left:72px;top:20px;width:528px;height:72px;box-sizing:border-box;font:700 40px/1 sans-serif;color:#fff;background:#1b1b22;border:4px solid #FFD400;border-radius:10px;padding:0 16px;opacity:0;pointer-events:none;outline:none}
+body.s-typing #search-inp{opacity:1;pointer-events:auto}
+body.s-typing #search-q{visibility:hidden}
+.search-q .cur{color:#FFD400;animation:sBlink 1s steps(2) infinite}
+@keyframes sBlink{50%{opacity:0}}
+.key{transition:transform .08s}
+.key.f{transform:scale(1.08);color:#fff}
+.key.voice{width:526px;height:78px;font-size:30px;background:linear-gradient(90deg,#3a0d12,#24242c);border-color:rgba(229,9,20,.55)}
+.key.voice.f{border-color:#FFD400;background:linear-gradient(90deg,#e50914,#8a0a12);transform:none}
+.sline.schips{height:180px}
+.schips .chiptrack{display:flex;gap:16px;position:absolute;left:0;top:72px;height:auto}
+.schip{padding:14px 26px;border-radius:40px;background:#24242c;border:4px solid transparent;font:600 28px/1 sans-serif;white-space:nowrap;color:#ddd}
+.schip.f{border-color:#FFD400;background:#3a3a44;color:#fff}
+#search-results .search-status{white-space:pre-line}
+
+/* ---------- 4.17 intro styles (shared timing: hit .38s, boom .80s, fade 4.1s) ---------- */
+#intro .ni-logo{position:absolute;left:397px;top:329px;width:1127px;height:383px;background:url(../img/logo.png) no-repeat 0 0/1127px 383px}
+#intro .ne-glow{position:absolute;left:273px;top:205px;width:1375px;height:631px;background:url(../img/logo_glow.png) no-repeat 0 0/1375px 631px;opacity:0}
+@keyframes niLogoPush{0%{transform:scale(1)}100%{transform:scale(1.13)}}
+@keyframes niGlowPulse{0%{opacity:0}6%{opacity:1}35%{opacity:.6}60%{opacity:.85}100%{opacity:.4}}
+/* stripes: a curtain of light bars, the logo wipes in, the curtain splits on the boom */
+.st-wrap{position:absolute;left:0;top:0;width:1920px;height:1080px}
+.st-bar{position:absolute;top:0;height:1080px;transform:scaleY(0);opacity:.92}
+.st-bar.dn{transform-origin:50% 0}.st-bar.up{transform-origin:50% 100%}
+#intro.ni-go .st-bar{animation:stGrow .5s cubic-bezier(.2,.8,.2,1) both,stOut .55s cubic-bezier(.6,0,.9,.4) forwards}
+@keyframes stGrow{0%{transform:scaleY(0)}100%{transform:scaleY(1)}}
+@keyframes stOut{0%{transform:scaleY(1);opacity:.92}100%{transform:scaleY(0);opacity:.2}}
+.st-glow{position:absolute;left:160px;top:250px;width:1600px;height:540px;border-radius:50%;background:radial-gradient(ellipse at center,rgba(0,0,0,.92) 0%,rgba(0,0,0,.7) 45%,rgba(0,0,0,0) 72%);opacity:0}
+#intro.ni-go .st-glow{animation:stGlow 3.6s ease-out .3s both}
+@keyframes stGlow{0%{opacity:0}10%{opacity:1}14%{opacity:1;background:radial-gradient(ellipse at center,rgba(255,80,20,.45) 0%,rgba(190,10,40,.2) 40%,rgba(0,0,0,0) 72%)}100%{opacity:.5;background:radial-gradient(ellipse at center,rgba(255,80,20,.45) 0%,rgba(190,10,40,.2) 40%,rgba(0,0,0,0) 72%)}}
+.st-logo{-webkit-clip-path:inset(0 100% 0 0);clip-path:inset(0 100% 0 0)}
+#intro.ni-go .st-logo{animation:stWipe .42s cubic-bezier(.3,.7,.3,1) .38s both,niLogoPush 3.2s ease-in-out .85s both}
+@keyframes stWipe{0%{-webkit-clip-path:inset(0 100% 0 0);clip-path:inset(0 100% 0 0)}100%{-webkit-clip-path:inset(0 0 0 0);clip-path:inset(0 0 0 0)}}
+.st-line{position:absolute;left:0;top:738px;width:1920px;height:6px;border-radius:3px;background:linear-gradient(90deg,rgba(229,9,20,0),#ff6a1a 30%,#fff3c4 50%,#ff6a1a 70%,rgba(229,9,20,0));transform:scaleX(0);opacity:0}
+#intro.ni-go .st-line{animation:stLine 1.4s cubic-bezier(.2,.8,.2,1) .8s both}
+@keyframes stLine{0%{transform:scaleX(0);opacity:0}15%{opacity:1}100%{transform:scaleX(1);opacity:0}}
+/* neon: the sign buzzes on, glows, reflects on a dark floor */
+.ne-bg{position:absolute;left:0;top:0;width:1920px;height:1080px;background:radial-gradient(ellipse at 50% 45%,#2a0a26 0%,#10060f 45%,#030304 75%);opacity:0}
+#intro.ni-go .ne-bg{animation:niFade .6s ease-out 0s both}
+@keyframes niFade{0%{opacity:0}100%{opacity:1}}
+.ne-floor{position:absolute;left:0;top:728px;width:1920px;height:352px;background:linear-gradient(180deg,rgba(255,60,40,.12),rgba(0,0,0,0) 70%);opacity:0}
+#intro.ni-go .ne-floor{animation:niFade .4s ease-out .8s both}
+#intro.ni-go .ne-glow{animation:niGlowPulse 3.3s ease-out .8s both}
+.ne-logo,.ne-refl{opacity:0}
+#intro.ni-go .ne-logo{animation:neFlick .5s linear .3s both,niLogoPush 3.2s ease-in-out .85s both}
+@keyframes neFlick{0%{opacity:0}8%{opacity:.9}12%{opacity:.1}20%{opacity:.7}26%{opacity:0}40%{opacity:1}46%{opacity:.3}52%{opacity:1}60%{opacity:.5}70%{opacity:1}100%{opacity:1}}
+.ne-refl{top:722px;transform:scaleY(-1);-webkit-mask-image:linear-gradient(0deg,rgba(0,0,0,.55) 0%,rgba(0,0,0,0) 55%);mask-image:linear-gradient(0deg,rgba(0,0,0,.55) 0%,rgba(0,0,0,0) 55%)}
+#intro.ni-go .ne-refl{animation:neFlickR .5s linear .3s both}
+@keyframes neFlickR{0%{opacity:0}40%{opacity:.4}46%{opacity:.1}52%{opacity:.4}100%{opacity:.45}}
+.ne-sheen{background:none;overflow:hidden;-webkit-mask-image:url(../img/logo.png);mask-image:url(../img/logo.png);-webkit-mask-size:1127px 383px;mask-size:1127px 383px}
+.ne-sheen div{position:absolute;top:-40px;left:0;width:220px;height:470px;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,250,225,.95) 50%,rgba(255,255,255,0));transform:skewX(-20deg) translateX(-300px)}
+#intro.ni-go .ne-sheen{animation:niLogoPush 3.2s ease-in-out .85s both}
+#intro.ni-go .ne-sheen div{animation:niSheen 1.1s ease-in-out 1.3s both}
+.ne-scan{position:absolute;left:0;top:0;width:1920px;height:1080px;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0px,rgba(0,0,0,.22) 2px,rgba(0,0,0,0) 2px,rgba(0,0,0,0) 5px);pointer-events:none}
+/* warp: hyperspace streaks, the logo punches out of the centre */
+.wa-field{position:absolute;left:960px;top:520px;width:0;height:0}
+#intro.ni-go .wa-field{animation:waZoom 3.6s cubic-bezier(.5,0,.9,.6) 0s both}
+@keyframes waZoom{0%{transform:scale(.45)}100%{transform:scale(1.7)}}
+.wa-o{position:absolute;left:0;top:0;width:0;height:0}
+.wa-s{position:absolute;left:-1px;top:0;width:3px;height:170px;opacity:0;border-radius:2px}
+#intro.ni-go .wa-s{animation-name:waS;animation-timing-function:cubic-bezier(.5,0,1,1);animation-iteration-count:infinite;animation-fill-mode:both}
+@keyframes waS{0%{transform:translateY(30px) scaleY(.08);opacity:0}25%{opacity:1}100%{transform:translateY(1150px) scaleY(2.4);opacity:.9}}
+.wa-core{position:absolute;left:810px;top:370px;width:300px;height:300px;border-radius:50%;background:radial-gradient(circle,#fff 0%,rgba(255,210,150,.8) 18%,rgba(255,90,30,.25) 45%,rgba(0,0,0,0) 70%);opacity:0;transform:scale(.1)}
+#intro.ni-go .wa-core{animation:waCore .9s ease-out .3s both}
+@keyframes waCore{0%{opacity:0;transform:scale(.1)}45%{opacity:1;transform:scale(1)}55%{opacity:1;transform:scale(1.6)}100%{opacity:0;transform:scale(4)}}
+#intro.ni-go .wa-glow{animation:niGlowPulse 3.2s ease-out .82s both}
+.wa-logo{transform:scale(.02);opacity:0}
+#intro.ni-go .wa-logo{animation:waSlam .5s cubic-bezier(.12,.9,.25,1.18) .78s both,waPush 2.7s cubic-bezier(.5,0,.9,.5) 1.3s forwards}
+@keyframes waSlam{0%{transform:scale(.02);opacity:0}30%{opacity:1}100%{transform:scale(1);opacity:1}}
+@keyframes waPush{0%{transform:scale(1);opacity:1}80%{transform:scale(1.35);opacity:1}100%{transform:scale(2.2);opacity:0}}
+/* glitch: RGB-split digital glitch that snaps clean on the boom */
+.gl-bg{position:absolute;left:0;top:0;width:1920px;height:1080px;background:radial-gradient(ellipse at center,#16161c 0%,#050507 70%)}
+.gl-mask{background:none;-webkit-mask-image:url(../img/logo.png);mask-image:url(../img/logo.png);-webkit-mask-size:1127px 383px;mask-size:1127px 383px;opacity:0}
+.gl-c{background-color:#00e5ff}.gl-r{background-color:#ff0040}
+#intro.ni-go .gl-c{animation:glC .82s both,glMicro .3s 2.25s both}
+#intro.ni-go .gl-r{animation:glR .82s both,glMicro .3s 2.3s both}
+@keyframes glC{0%{opacity:0;transform:translate(0,0)}8%{opacity:.85;transform:translate(-46px,6px)}18%{transform:translate(28px,-4px)}30%{transform:translate(-14px,0);opacity:.5}42%{transform:translate(64px,3px);opacity:.9}55%{transform:translate(-30px,-6px)}68%{transform:translate(10px,2px)}82%{transform:translate(-5px,0);opacity:.6}100%{transform:translate(0,0);opacity:0}}
+@keyframes glR{0%{opacity:0;transform:translate(0,0)}8%{opacity:.85;transform:translate(42px,-5px)}18%{transform:translate(-30px,4px)}30%{transform:translate(16px,2px);opacity:.5}42%{transform:translate(-58px,-3px);opacity:.9}55%{transform:translate(26px,5px)}68%{transform:translate(-12px,-2px)}82%{transform:translate(4px,0);opacity:.6}100%{transform:translate(0,0);opacity:0}}
+@keyframes glMicro{0%{opacity:0;transform:translate(0,0)}20%{opacity:.8;transform:translate(-22px,0)}45%{transform:translate(18px,2px)}70%{transform:translate(-6px,0);opacity:.5}100%{opacity:0;transform:translate(0,0)}}
+.gl-main{opacity:0}
+#intro.ni-go .gl-main{animation:glMain .82s steps(1,end) both,niLogoPush 3.2s ease-in-out .85s both}
+@keyframes glMain{0%{opacity:0}46%{opacity:1}52%{opacity:0}70%{opacity:1}76%{opacity:.3}88%{opacity:1}100%{opacity:1}}
+.gl-sl{opacity:0}
+#intro.ni-go .gl-sl{animation:glSl .8s steps(1,end) both}
+#intro.ni-go .gl-sl.s1{animation-duration:.74s}#intro.ni-go .gl-sl.s2{animation-direction:reverse}#intro.ni-go .gl-sl.s3{animation-duration:.66s}#intro.ni-go .gl-sl.s4{animation-direction:reverse;animation-duration:.7s}#intro.ni-go .gl-sl.s5{animation-duration:.78s}
+@keyframes glSl{0%{opacity:0}12%{opacity:1;transform:translateX(-90px)}24%{transform:translateX(40px)}36%{transform:translateX(-20px);opacity:.4}48%{transform:translateX(110px);opacity:1}62%{transform:translateX(-60px)}76%{transform:translateX(18px)}88%{transform:translateX(0);opacity:.7}100%{opacity:0;transform:translateX(0)}}
+.gl-bar{position:absolute;left:0;width:1920px;height:8px;background:rgba(255,255,255,.85);opacity:0}
+.gl-bar.b1{top:420px}.gl-bar.b2{top:640px;height:4px;background:rgba(0,229,255,.9)}
+#intro.ni-go .gl-bar.b1{animation:glBar .8s steps(1,end) both,glBar .3s steps(1,end) 2.25s}
+#intro.ni-go .gl-bar.b2{animation:glBar .7s steps(1,end) .08s both}
+@keyframes glBar{0%{opacity:0}15%{opacity:1;transform:translateY(-120px)}30%{opacity:0}50%{opacity:1;transform:translateY(60px)}62%{opacity:0}80%{opacity:.8;transform:translateY(-30px)}100%{opacity:0}}
+.gl-scan{opacity:.6}
+/* embers: sparks gather into the logo, the boom blows them out */
+.em-field{position:absolute;left:960px;top:520px;width:0;height:0}
+.em-p{position:absolute;left:0;top:0;border-radius:50%;opacity:0}
+#intro.ni-go .em-p{animation:emIn .62s cubic-bezier(.55,0,.75,.2) both,emOut 1.5s cubic-bezier(.1,.7,.3,1) forwards}
+@keyframes emIn{0%{transform:translate(var(--x0),var(--y0)) scale(.4);opacity:0}30%{opacity:1}100%{transform:translate(var(--x1),var(--y1)) scale(1);opacity:1}}
+@keyframes emOut{0%{transform:translate(var(--x1),var(--y1)) scale(1.3);opacity:1}100%{transform:translate(var(--x2),var(--y2)) scale(.3);opacity:0}}
+#intro.ni-go .em-glow{animation:niGlowPulse 3.2s ease-out .8s both}
+.em-logo{opacity:0}
+#intro.ni-go .em-logo{animation:emLogo .45s ease-out .76s both,niLogoPush 3.2s ease-in-out .9s both}
+@keyframes emLogo{0%{opacity:0}100%{opacity:1}}
+.lvp-logo .art>div,.lvp-logo .art span{font-size:15px!important;line-height:1.1!important}
+.lvp-hint{white-space:pre}
+#search-status{white-space:pre-line}
