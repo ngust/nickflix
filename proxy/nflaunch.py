@@ -13,6 +13,9 @@ if envf.exists():
         if " #" in v: v = v.split(" #", 1)[0].strip()
         if k: env[k] = v
 env["PYTHONUNBUFFERED"] = "1"
+# 4.18.1 RAM: few malloc arenas, every allocation >= 128 KB (the 256 KB stream blocks) is its own mmap and goes back to the
+# OS when freed, and the heap top is trimmed early (nfproxy.py also calls malloc_trim when idle). nfproxy.env may override.
+for k, v in (("MALLOC_ARENA_MAX", "2"), ("MALLOC_MMAP_THRESHOLD_", "131072"), ("MALLOC_TRIM_THRESHOLD_", "4194304")): env.setdefault(k, v)
 logf = open(here / "nfproxy.log", "ab", buffering=0)
 p = subprocess.Popen([sys.executable, "-u", str(here / "nfproxy.py")], cwd=str(here), env=env, stdout=logf, stderr=subprocess.STDOUT,
                      stdin=subprocess.DEVNULL, start_new_session=True)

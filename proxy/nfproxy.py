@@ -22,6 +22,10 @@ Idle:  upstream closes NF_IDLE seconds after the last TV client leaves (NF_VOD_I
        resumed at the exact byte, provider opens are throttled (NF_OPEN_GAP) so TV retry storms cannot open parallel or
        rapid provider connections, backups run off the event loop, /status shows loop lag, cushion seconds and reconnects,
        TV pushes playback events to POST /diag (read with GET /diag).
+4.18.1: fixed-size 256 KB blocks for live ring + VOD window (RSS stays near the window size, freed blocks go back to the OS,
+       malloc_trim when idle), live cushion_s = how far the TV is behind live (was: ring size), VOD keeps 32 MB behind the TV,
+       seeks: only the newest TV request may move the window, 300 ms debounce during seek bursts, 416 past the end, redirect hop not throttled, proxy-side upstream
+       errors in GET /diag (tagged "px").
 
 GET /health -> ok        GET /status -> JSON (no credentials)
 
@@ -36,6 +40,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
+VERSION = "4.18.1"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -44,8 +49,8 @@ CFG = {
     "lead": float(env("NF_LEAD", "20")),                     # seconds behind live handed to the TV as an initial burst
     "ring_mb": float(env("NF_RING_MB", "48")),
     "vod_ahead_mb": float(env("NF_VOD_AHEAD_MB", "96")),
-    "mem_cap_mb": float(env("NF_MEM_CAP_MB", "128")),            # hard cap for ring_mb / vod_ahead_mb, whatever the env says (QNAP RAM)
-    "vod_back_mb": float(env("NF_VOD_BACK_MB", "16")),          # keep this much already-played data (TV reconnects / small seeks are served from RAM)
+    "mem_cap_mb": float(env("NF_MEM_CAP_MB", "160")),            # hard cap for the live ring and for VOD ahead+back, whatever the env says (QNAP RAM)
+    "vod_back_mb": float(env("NF_VOD_BACK_MB", "32")),          # keep this much already-played data (TV reconnects / small seeks are served from RAM)
     "up_timeout": float(env("NF_UP_TIMEOUT", "12")),            # no upstream data for this long -> drop and reconnect at the exact byte
     "vod_idle": float(env("NF_VOD_IDLE", "20")),                # keep a paused/stopped title's window this long before closing the provider connection
     "open_gap": float(env("NF_OPEN_GAP", "0.5")),               # never open provider connections faster than this (retry-storm guard)
@@ -53,12 +58,15 @@ CFG = {
     "prefer": env("NF_PREFER", "ts"),                        # upstream format first: ts | hls
     "hls_variant": env("NF_HLS_VARIANT", "highest"),         # highest | lowest (when the provider playlist has several)
     "client_stall": float(env("NF_CLIENT_STALL", "75")),     # give up on a TV client if no data for this long
+    "seek_debounce": float(env("NF_SEEK_DEBOUNCE", "0.3")),    # out-of-window seek while older TV requests are still open: wait this long so a burst of seeks opens the provider once
     "ua": env("NF_UA", ""), "log": env("NF_LOG", "info"),
     "backup_dir": env("NF_BACKUP_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "backups", "profiles")),
     "backup_keep": int(env("NF_BACKUP_KEEP", "12")), "backup_max": int(env("NF_BACKUP_MAX_MB", "8")) * 1048576,
 }
 CHUNK = 128 * 1024
-for _k in ("ring_mb", "vod_ahead_mb"): CFG[_k] = min(CFG[_k], CFG["mem_cap_mb"])
+CFG["vod_back_mb"] = min(CFG["vod_back_mb"], CFG["mem_cap_mb"] / 4)
+CFG["ring_mb"] = min(CFG["ring_mb"], CFG["mem_cap_mb"]); CFG["vod_ahead_mb"] = min(CFG["vod_ahead_mb"], CFG["mem_cap_mb"] - CFG["vod_back_mb"])
+BLK = 256 * 1024   # 4.18.1: storage block (fixed size -> no heap fragmentation; above the mmap threshold, so freeing returns RAM)
 TS = 188
 def now(): return time.monotonic()
 def redact(p): return re.sub(r"^/(live|movie|series)/[^/]+/[^/]+/", r"/\1/*/*/", p)
@@ -77,16 +85,69 @@ def tune(w):
 OPEN = {"next": 0.0}   # earliest time the next provider connection may be opened (global retry-storm throttle)
 DIAG = []          # 4.17.1: events pushed by the TV app (stalls, reopens, errors) - GET /diag
 LAG = {"max": 0.0, "n250": 0, "win": []}   # event-loop lag monitor: (t, lag) of the last 60 s
-STATS = {"started": time.time(), "upstream_opens": 0, "upstream_drops": 0, "client_conns": 0, "hls_fallbacks": 0, "vod_resumes": 0, "vod_restarts": 0, "last_error": ""}
+def pdiag(*a):
+    """4.18.1: proxy-side event -> log + the GET /diag ring (tagged px)"""
+    msg = " ".join(str(x) for x in a); log(msg)
+    DIAG.append("%s px %s" % (time.strftime("%H:%M:%S"), msg[:300])); del DIAG[:-300]
+def err(e): return "%s: %s" % (type(e).__name__, str(e)[:160]) if str(e) else type(e).__name__
+try:
+    import ctypes; _LIBC = ctypes.CDLL(None); _LIBC.malloc_trim.argtypes = [ctypes.c_size_t]
+except Exception: _LIBC = None
+def trim_ram():
+    try: return bool(_LIBC and _LIBC.malloc_trim(0))
+    except Exception: return False
+def rss_mb():
+    try:
+        with open("/proc/self/status") as f:
+            for l in f:
+                if l.startswith("VmRSS:"): return round(int(l.split()[1]) / 1024, 1)
+    except Exception: return None
+FREE = []   # spare blocks for reuse (fewer mmap/munmap + page faults on the NAS CPU); emptied when idle
+FREE_MAX = 64   # 16 MB
+def blk_new():
+    while FREE:
+        b = FREE.pop()
+        if sys.getrefcount(b) <= 2: return b   # nobody (e.g. a socket send buffer memoryview) still points into it
+    return bytearray(BLK)
+def blk_free(b):
+    if len(FREE) < FREE_MAX: FREE.append(b)
+class Blocks:
+    """byte stream window [start, end) stored in fixed BLK-sized bytearrays; get() returns zero-copy memoryviews"""
+    def __init__(self, off=0): self.reset(off)
+    def reset(self, off):
+        for x in getattr(self, "b", ()): blk_free(x)
+        self.b = []; self.base = self.start = self.end = off
+    def add(self, d):
+        mv = memoryview(d); i = 0; n = len(d)
+        while i < n:
+            fill = (self.end - self.base) - BLK * (len(self.b) - 1) if self.b else BLK
+            if fill >= BLK: self.b.append(blk_new()); fill = 0
+            k = min(BLK - fill, n - i); self.b[-1][fill:fill + k] = mv[i:i + k]; i += k; self.end += k
+    def drop_before(self, off):
+        while len(self.b) > 1 and self.base + BLK <= off: blk_free(self.b.pop(0)); self.base += BLK
+        self.start = self.base
+    def get(self, pos, limit=BLK):
+        if pos < self.start or pos >= self.end: return b""
+        i, o = divmod(pos - self.base, BLK); k = min(BLK - o, self.end - pos, limit)
+        return memoryview(self.b[i])[o:o + k]
+    def read(self, pos, n):
+        out = []; got = 0
+        while got < n:
+            d = self.get(pos + got, n - got)
+            if not d: break
+            out.append(bytes(d)); got += len(d)
+        return b"".join(out)
+STATS = {"started": time.time(), "upstream_opens": 0, "upstream_redirects": 0, "upstream_drops": 0, "client_conns": 0, "hls_fallbacks": 0, "vod_resumes": 0, "vod_restarts": 0, "seeks_coalesced": 0, "ram_trims": 0, "last_error": ""}
 
 # ---------------------------------------------------------------- upstream HTTP
 class Upstream:
     """One HTTP GET to the provider (follows redirects). Only ever created under GATE."""
     def __init__(self): self.r = self.w = None; self.status = 0; self.headers = {}
     async def open(self, url, rng=None, timeout=15):
-        for _ in range(6):
-            t = now(); at = max(t, OPEN["next"]); OPEN["next"] = at + CFG["open_gap"]   # reserve a slot: parallel callers queue behind each other
-            if at > t: await asyncio.sleep(at - t)
+        for hop in range(6):
+            if hop == 0:   # redirect hops belong to the same logical open (previous socket already closed): not throttled
+                t = now(); at = max(t, OPEN["next"]); OPEN["next"] = at + CFG["open_gap"]   # reserve a slot: parallel callers queue behind each other
+                if at > t: await asyncio.sleep(at - t)
             u = urllib.parse.urlsplit(url)
             port = u.port or (443 if u.scheme == "https" else 80)
             ctx = ssl.create_default_context() if u.scheme == "https" else None
@@ -104,10 +165,11 @@ class Upstream:
                 l = await asyncio.wait_for(self.r.readline(), timeout)
                 if not l or l in (b"\r\n", b"\n"): break
                 k, _, v = l.decode("latin-1").partition(":"); self.headers[k.strip().lower()] = v.strip()
-            STATS["upstream_opens"] += 1
             if self.status in (301, 302, 303, 307, 308) and "location" in self.headers:
+                STATS["upstream_redirects"] += 1
                 url = urllib.parse.urljoin(url, self.headers["location"]); self.close(); continue
-            if self.status >= 400: self.close(); raise IOError("HTTP %d" % self.status)
+            STATS["upstream_opens"] += 1
+            if self.status >= 400: self.close(); raise IOError("HTTP %d from %s" % (self.status, u.hostname))
             self.chunked = "chunked" in self.headers.get("transfer-encoding", "").lower()
             return self
         raise IOError("too many redirects")
@@ -136,33 +198,31 @@ GATE = asyncio.Lock() if sys.version_info >= (3, 10) else None   # created in ma
 # ---------------------------------------------------------------- live ring buffer
 class Ring:
     def __init__(self, cap):
-        self.cap = cap; self.chunks = []; self.offs = []; self.start = 0; self.end = 0; self.ev = asyncio.Event()
+        self.cap = cap; self.buf = Blocks(0); self.ev = asyncio.Event()
         self.rate = 0.0; self._rt = now(); self._rb = 0; self.last_data = now()
+    @property
+    def start(self): return self.buf.start
+    @property
+    def end(self): return self.buf.end
     def add(self, d):
-        self.chunks.append((self.end, d)); self.offs.append(self.end); self.end += len(d); self.last_data = now(); self._rb += len(d)
+        self.buf.add(d); self.last_data = now(); self._rb += len(d)
         t = now()
         if t - self._rt >= 2:
             inst = self._rb / (t - self._rt); self.rate = inst if self.rate == 0 else self.rate * 0.8 + inst * 0.2
             self._rt = t; self._rb = 0
-        while self.end - self.start > self.cap and len(self.chunks) > 1:
-            o, c = self.chunks.pop(0); self.offs.pop(0); self.start = o + len(c)
+        if self.end - self.start > self.cap + BLK: self.buf.drop_before(self.end - self.cap)
         self.ev.set(); self.ev = asyncio.Event()
     def secs(self): return (self.end - self.start) / self.rate if self.rate > 0 else 0
     def get(self, pos):
         if pos < self.start: return None
         if pos >= self.end: return b""
-        i = bisect.bisect_right(self.offs, pos) - 1
-        o, c = self.chunks[i]
-        return c[pos - o:]
+        return self.buf.get(pos)
     def aligned(self, pos):
         """first TS sync position >= pos (0x47 every 188 bytes, checked 3 times)"""
-        k = max(0, bisect.bisect_right(self.offs, pos) - 1)
-        for o, c in self.chunks[k:k + 64]:
-            if o + len(c) <= pos: continue
-            i = max(0, pos - o)
-            while i + 2 * TS < len(c):
-                if c[i] == 0x47 and c[i + TS] == 0x47 and c[i + 2 * TS] == 0x47: return o + i
-                i += 1
+        pos = max(pos, self.start); c = self.buf.read(pos, 1 << 20); i = c.find(b"\x47")
+        while 0 <= i and i + 2 * TS < len(c):
+            if c[i + TS] == 0x47 and c[i + 2 * TS] == 0x47: return pos + i
+            i = c.find(b"\x47", i + 1)
         return pos
 
 class Live:
@@ -170,6 +230,11 @@ class Live:
         self.key = key; self.path = path; self.ring = Ring(int(CFG["ring_mb"] * 1048576))
         self.clients = 0; self.idle_since = now(); self.task = None; self.mode = CFG["prefer"]; self.fails = 0
         self.up = None; self.closed = False; self.drops = 0; self.opened = time.time(); self.sent = 0; self.reconnects = 0; self.send_rate = 0.0
+        self.cpos = {}   # client id -> current position (4.18.1: cushion = how far the TV is behind live)
+    def behind(self):
+        R = self.ring
+        if not self.cpos or R.rate <= 0: return 0.0
+        return (R.end - min(self.cpos.values())) / R.rate
     def urls(self):
         base = CFG["upstream"] + re.sub(r"\.(ts|m3u8)$", "", self.path)
         return base + ".ts", base + ".m3u8"
@@ -184,8 +249,8 @@ class Live:
                 raise
             except Exception as e:
                 if self.closed: break
-                self.fails += 1; self.drops += 1; self.reconnects += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "%s: %s" % (self.mode, e)
-                log("live", redact(self.path), self.mode, "drop:", e, "| cushion %.1fs" % self.ring.secs())
+                self.fails += 1; self.drops += 1; self.reconnects += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "live %s: %s" % (self.mode, err(e))
+                pdiag("live", redact(self.path), self.mode, "drop:", err(e), "| behind %.1fs ring %.1fs clients %d" % (self.behind(), self.ring.secs(), self.clients))
                 if self.fails % 3 == 0:   # 3 failures in a row on one format -> try the other
                     self.mode = "hls" if self.mode == "ts" else "ts"; STATS["hls_fallbacks"] += self.mode == "hls"
                     log("live switch upstream format ->", self.mode)
@@ -227,6 +292,7 @@ class Live:
         self.closed = True
         if self.task: self.task.cancel()
         if self.up: self.up.close()
+        self.ring.buf.reset(self.ring.buf.end)   # 4.18.1: release the ring now
 
 STATE = {"live": None, "vod": None}
 
@@ -263,13 +329,15 @@ async def serve_live(path, w):
         lead = int(R.rate * CFG["lead"]) if R.rate > 0 else (R.end - R.start)
         pos = R.aligned(max(R.start, R.end - lead))
         log("client live", redact(path), "start %.1fs behind live (cushion %.1fs)" % ((R.end - pos) / R.rate if R.rate else 0, R.secs()))
-        quiet = now()
+        quiet = now(); me = object(); L.cpos[id(me)] = pos; maxlag = max(3 * CFG["lead"], 60)
         while not L.closed or pos < R.end:
             d = R.get(pos)
             if d is None:   # fell off the back of the ring (client too slow) -> jump
-                pos = R.aligned(R.start); continue
+                pdiag("live client fell off the ring, jump"); pos = R.aligned(R.start); continue
+            if d and R.rate > 0 and (R.end - pos) / R.rate > maxlag:   # real backlog (TV reading slower than live): cap it at NF_LEAD
+                pdiag("live client %.0fs behind live, jump to %ss" % ((R.end - pos) / R.rate, CFG["lead"])); pos = R.aligned(max(R.start, R.end - int(R.rate * CFG["lead"]))); continue
             if d:
-                w.write(d); pos += len(d); L.sent += len(d); quiet = now(); await w.drain(); continue
+                w.write(d); pos += len(d); L.cpos[id(me)] = pos; L.sent += len(d); quiet = now(); await w.drain(); continue
             if now() - quiet > CFG["client_stall"]: log("client live: no data for %ds, closing" % CFG["client_stall"]); break
             ev = R.ev
             try: await asyncio.wait_for(ev.wait(), 2)
@@ -278,40 +346,30 @@ async def serve_live(path, w):
     except (ConnectionError, asyncio.CancelledError, OSError):
         pass
     finally:
-        L.clients -= 1; L.idle_since = now()
+        L.clients -= 1; L.idle_since = now(); L.cpos.pop(id(me), None) if "me" in locals() else None
 
 # ---------------------------------------------------------------- VOD read-ahead
 class Vod:
     def __init__(self, path):
         self.path = path; self.url = CFG["upstream"] + path; self.size = None; self.ctype = "video/mp4"
-        self.ws = 0; self.chunks = []; self.offs = []; self.we = 0; self.want = 0; self.task = None; self.closed = False; self.up = None
+        self.buf = Blocks(0); self.want = 0; self.seq = 0; self.active = set(); self.last_start = 0.0; self.task = None; self.closed = False; self.up = None
         self.ev = asyncio.Event(); self.err = None; self.clients = 0; self.idle_since = now(); self.paused = False
         self.sent = 0; self.got = 0; self.reconnects = 0; self.restarts = 0; self.send_rate = 0.0; self.intake_rate = 0.0; self.cons_rate = 0.0
-    # 4.17.1: the read-ahead window is a list of 64 KB chunks (like the live Ring), NOT one big bytearray.
-    # The old bytearray made every 1 MB served to the TV copy up to 160 MB (slice before truncate) and re-copied the
-    # whole window whenever it grew, which blocked the single event loop for 0.3-1.8 s on the NAS and capped the
-    # TV's download rate near real-time (see nf-buffer-dec1.md).
-    def reset(self, off): self.ws = self.we = off; self.chunks = []; self.offs = []
-    def add(self, d): self.chunks.append(d); self.offs.append(self.we); self.we += len(d)
-    def trim(self, keep):
-        n = 0
-        while n < len(self.chunks) - 1 and self.offs[n] + len(self.chunks[n]) <= keep: n += 1
-        if n: del self.chunks[:n]; del self.offs[:n]; self.ws = self.offs[0]
-    def get(self, pos, limit=1 << 20):
-        """up to `limit` bytes starting at pos (ws <= pos < we), joined from at most a few chunks"""
-        i = max(0, bisect.bisect_right(self.offs, pos) - 1); out = []; got = 0
-        while i < len(self.chunks) and got < limit:
-            c = self.chunks[i]; o = self.offs[i]
-            c = c[pos + got - o:] if o < pos + got else c
-            if got + len(c) > limit: c = c[:limit - got]
-            out.append(c); got += len(c); i += 1
-        return b"".join(out)
+    # 4.18.1: the read-ahead window is fixed 256 KB blocks (Blocks): no big copies (4.17.1) and no heap fragmentation.
+    @property
+    def ws(self): return self.buf.start
+    @property
+    def we(self): return self.buf.end
+    def reset(self, off): self.buf.reset(off)
+    def add(self, d): self.buf.add(d)
+    def trim(self, keep): self.buf.drop_before(keep)
+    def get(self, pos, limit=BLK): return self.buf.get(pos, limit)
     def notify(self): self.ev.set(); self.ev = asyncio.Event()
     async def start(self, off):
         had = self.up is not None
         if self.task: self.task.cancel()
         if self.up: self.up.close(); self.up = None
-        self.restarts += 1; STATS["vod_restarts"] += 1
+        self.restarts += 1; STATS["vod_restarts"] += 1; self.last_start = now()
         if had: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.4"))))   # let the provider see the close first (1 connection)
         self.reset(off); self.want = off; self.err = None
         self.task = asyncio.ensure_future(self.run())
@@ -335,7 +393,7 @@ class Vod:
                     if not d: break
                     self.add(d); self.got += len(d)
                     if self.got - gotmark > 1 << 20: fails = 0; gotmark = self.got
-                    self.trim(self.want - int(CFG["vod_back_mb"] * 1048576))   # drop what the TV has already played (keep 8 MB for small seeks back)
+                    self.trim(self.want - int(CFG["vod_back_mb"] * 1048576))   # drop what the TV has already played (keep NF_VOD_BACK_MB for reconnects / small seeks back)
                     self.notify()
                 self.up.close(); self.up = None
                 if self.size is not None and self.we >= self.size: self.notify(); return
@@ -344,28 +402,51 @@ class Vod:
                 raise
             except Exception as e:
                 if self.closed: return
-                fails += 1; self.reconnects += 1; STATS["vod_resumes"] += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "vod: %s" % e
-                log("vod", redact(self.path), "drop at %d:" % self.we, e)
+                fails += 1; self.reconnects += 1; STATS["vod_resumes"] += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "vod: %s" % err(e)
+                pdiag("vod", redact(self.path), "drop at %.1f MB (ahead %.1f MB, fail %d):" % (self.we / 1048576, (self.we - self.want) / 1048576, fails), err(e))
                 if self.up: self.up.close(); self.up = None
-                if fails > 30: self.err = str(e); self.notify(); return
+                if fails > 30: self.err = err(e); pdiag("vod gave up after 30 failures"); self.notify(); return
                 await asyncio.sleep(backoff[min(fails - 1, len(backoff) - 1)])
     def close(self):
         self.closed = True
         if self.task: self.task.cancel()
         if self.up: self.up.close()
+        self.buf.reset(self.buf.end)   # 4.18.1: release the window now (do not wait for the garbage collector)
         self.notify()
 
-async def serve_vod(path, headers, w):
+async def serve_vod(path, headers, w, r=None):
     m = re.match(r"bytes=(\d*)-(\d*)", headers.get("range", ""))
     off = int(m.group(1)) if m and m.group(1) else 0
     endreq = int(m.group(2)) if m and m.group(2) else None
-    async with GATE:
-        V = STATE["vod"]
-        if not V or V.path != path or V.closed:
-            await stop_all("switch to vod " + redact(path))
-            V = Vod(path); STATE["vod"] = V; await V.start(off)
-        elif not (V.ws <= off <= V.we + 2 * 1048576):
-            await V.start(off)   # seek outside the window: restart the single upstream at the new offset
+    def near(V, o): return V.ws <= o <= V.we + 2 * 1048576 + int(V.intake_rate)   # in RAM, or arriving within ~1 s
+    # 4.18.1 seek handling: every TV request gets a sequence number; only the newest live request may move the single
+    # upstream. A burst of out-of-window seeks is debounced (NF_SEEK_DEBOUNCE) so the provider is reopened once, at the
+    # last position. An older request that falls out of the window waits while a newer one is connected (e.g. an index
+    # read at the end of the file) and follows only when it is the newest again; a closed TV connection just ends.
+    V = STATE["vod"]; myseq = None
+    if V and V.path == path and not V.closed:
+        V.seq += 1; myseq = V.seq; V.active.add(myseq)
+        if not near(V, off) and CFG["seek_debounce"] > 0 and len(V.active) > 1:   # only when other TV requests are still open (a seek burst)
+            await asyncio.sleep(CFG["seek_debounce"])
+            if V.seq != myseq: STATS["seeks_coalesced"] += 1
+    try:
+        async with GATE:
+            V2 = STATE["vod"]
+            if not V2 or V2.path != path or V2.closed:
+                await stop_all("switch to vod " + redact(path))
+                V2 = Vod(path); STATE["vod"] = V2; await V2.start(off)
+                if V is not None and myseq is not None: V.active.discard(myseq)
+                V2.seq += 1; myseq = V2.seq; V2.active.add(myseq)
+            elif myseq is None:
+                V2.seq += 1; myseq = V2.seq; V2.active.add(myseq)
+            V = V2
+            if not near(V, off) and V.seq == myseq:
+                pdiag("vod seek to %.1f MB outside window %.1f-%.1f MB: restart upstream" % (off / 1048576, V.ws / 1048576, V.we / 1048576))
+                await V.start(off)   # seek outside the window: restart the single upstream at the new offset
+    except BaseException:
+        if V and myseq is not None: V.active.discard(myseq)
+        raise
+    def newest(): return not any(s > myseq for s in V.active)
     V.clients += 1; STATS["client_conns"] += 1
     try:
         t0 = now()
@@ -374,6 +455,8 @@ async def serve_vod(path, headers, w):
             except asyncio.TimeoutError: pass
         if V.err or V.size is None:
             w.write(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return
+        if off >= V.size:
+            w.write(("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%d\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % V.size).encode()); return
         last = min(endreq if endreq is not None else V.size - 1, V.size - 1)
         n = last - off + 1
         if m: hdr = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n" % (off, last, V.size)
@@ -381,21 +464,25 @@ async def serve_vod(path, headers, w):
         w.write((hdr + "Content-Type: %s\r\nContent-Length: %d\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n" % (V.ctype, n)).encode())
         pos = off; quiet = now()
         while pos <= last and not V.closed:
-            V.want = pos
             if V.ws <= pos < V.we:
-                d = V.get(pos, min(1 << 20, last + 1 - pos))
+                if newest(): V.want = pos
+                d = V.get(pos, min(BLK, last + 1 - pos))
                 w.write(d); pos += len(d); V.sent += len(d); quiet = now(); await w.drain(); continue
-            if pos < V.ws or pos > V.we + 2 * 1048576:   # another request moved the window; follow this client
-                async with GATE:
-                    if STATE["vod"] is V and not (V.ws <= pos <= V.we): await V.start(pos)
+            if r is not None and r.at_eof(): break   # the TV closed this connection
+            if newest(): V.want = pos
+            if pos < V.ws or pos > V.we + 2 * 1048576 + int(V.intake_rate):   # window is elsewhere
+                if newest():
+                    async with GATE:
+                        if STATE["vod"] is V and newest() and not near(V, pos):
+                            pdiag("vod client at %.1f MB is newest again: move upstream" % (pos / 1048576)); await V.start(pos)
             if V.err or now() - quiet > CFG["client_stall"]: break
             ev = V.ev
-            try: await asyncio.wait_for(ev.wait(), 2)
+            try: await asyncio.wait_for(ev.wait(), 1)
             except asyncio.TimeoutError: pass
     except (ConnectionError, asyncio.CancelledError, OSError):
         pass
     finally:
-        V.clients -= 1; V.idle_since = now()
+        V.clients -= 1; V.idle_since = now(); V.active.discard(myseq)
 
 # ---------------------------------------------------------------- 4.12 profile backup
 BK_KEY = re.compile(r"^nf_[A-Za-z0-9_]{1,80}$")
@@ -532,7 +619,7 @@ async def handle(r, w):
         if meth not in ("GET", "HEAD") or not CFG["upstream"] or not re.match(r"^/(live|movie|series)/[^/]+/[^/]+/[\w.-]+$", path):
             w.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
         if path.startswith("/live/"): await serve_live(path, w)
-        else: await serve_vod(path, headers, w)
+        else: await serve_vod(path, headers, w, r)
     except Exception as e:
         if CFG["log"] == "debug": log("handler error:", e)
     finally:
@@ -547,15 +634,15 @@ def status():
         lm = (bk_read() or {}).get("meta") or {}
         BKC["v"] = {"version": "4.12", "copies": len(bk_files()), "latest_ts": lm.get("ts"), "latest_profiles": lm.get("profiles"), "latest_default": lm.get("default")}; BKC["t"] = now()
     s["backup"] = BKC["v"]
-    s["version"] = "4.18"
-    if L: s["live"] = {"stream": redact(L.key), "mode": L.mode, "clients": L.clients, "cushion_s": round(L.ring.secs(), 1), "kbps": int(L.ring.rate * 8 / 1000), "drops": L.drops, "reconnects": L.reconnects, "since_data_s": round(now() - L.ring.last_data, 1), "send_mbps": round(L.send_rate * 8 / 1e6, 2)}
+    s["version"] = VERSION; s["rss_mb"] = rss_mb()
+    if L: s["live"] = {"stream": redact(L.key), "mode": L.mode, "clients": L.clients, "cushion_s": round(L.behind(), 1), "ring_s": round(L.ring.secs(), 1), "kbps": int(L.ring.rate * 8 / 1000), "drops": L.drops, "reconnects": L.reconnects, "since_data_s": round(now() - L.ring.last_data, 1), "send_mbps": round(L.send_rate * 8 / 1e6, 2)}
     t = now(); win = [x for x in LAG["win"] if t - x[0] < 60]; s["loop_lag"] = {"max60_ms": int(max([x[1] for x in win] or [0]) * 1000), "over250ms_60s": sum(1 for x in win if x[1] > 0.25)}
     if V:
         ahead = max(0, V.we - V.want); cons = V.send_rate if V.send_rate > 50000 else 0
         s["vod"] = {"file": redact(V.path), "clients": V.clients, "ahead_mb": round(ahead / 1048576, 1), "size_mb": round((V.size or 0) / 1048576, 1),
                     "send_mbps": round(V.send_rate * 8 / 1e6, 2), "intake_mbps": round(V.intake_rate * 8 / 1e6, 2), "cushion_s": round(ahead / V.cons_rate, 1) if V.cons_rate > 20000 else None,
                     "play_mbps": round(V.cons_rate * 8 / 1e6, 2), "reconnects": V.reconnects, "restarts": V.restarts, "window_mb": round((V.we - V.ws) / 1048576, 1)}
-    s["config"]["effective"] = {"ring_mb": CFG["ring_mb"], "vod_ahead_mb": CFG["vod_ahead_mb"], "mem_cap_mb": CFG["mem_cap_mb"]}
+    s["config"]["effective"] = {"ring_mb": CFG["ring_mb"], "vod_ahead_mb": CFG["vod_ahead_mb"], "vod_back_mb": CFG["vod_back_mb"], "mem_cap_mb": CFG["mem_cap_mb"], "seek_debounce": CFG["seek_debounce"]}
     return s
 
 async def lagmon():
@@ -563,6 +650,7 @@ async def lagmon():
         t0 = now(); await asyncio.sleep(0.1); lag = now() - t0 - 0.1
         LAG["win"].append((now(), lag)); del LAG["win"][:-1200]
 
+TRIM = {"due": 0.0}
 async def reaper():
     last = {}   # id(obj) -> (t, sent, got)
     cons = {}   # id(vod) -> (t, pos_want) for the TV's average read speed over ~30 s
@@ -581,20 +669,27 @@ async def reaper():
                     if w0 is not None: X.cons_rate = max(0.0, (X.want - w0[1]) / (t - w0[0]))
                     cons[k] = (t, X.want)
             last[k] = (t, X.sent, getattr(X, "got", 0))
+        if TRIM["due"] and t >= TRIM["due"] and not STATE["live"] and not STATE["vod"]:
+            TRIM["due"] = 0.0; await asyncio.sleep(0); r0 = rss_mb()
+            FREE.clear(); import gc; gc.collect()
+            if trim_ram(): STATS["ram_trims"] += 1
+            nb = sum(1 for o in gc.get_objects() if type(o) is Blocks)
+            log("idle: RAM %s -> %s MB (block stores alive: %d)" % (r0, rss_mb(), nb))
         if len(last) > 8: last = {k: v for k, v in last.items() if k in (id(STATE["live"]), id(STATE["vod"]))}
         for k in ("live", "vod"):
             X = STATE[k]
             if X and X.clients <= 0 and now() - X.idle_since > (CFG["vod_idle"] if k == "vod" else CFG["idle"]):
                 async with GATE:
                     if STATE[k] is X and X.clients <= 0:
-                        X.close(); STATE[k] = None; log(k, "idle, upstream closed")
+                        X.close(); STATE[k] = None; pdiag(k, "idle %ds, upstream closed" % (CFG["vod_idle"] if k == "vod" else CFG["idle"]))
+                        TRIM["due"] = t + 2
 
 async def main():
     global GATE
     if GATE is None: GATE = asyncio.Lock()
     if not CFG["upstream"]: log("WARNING: NF_UPSTREAM not set - stream requests will 404 (health/status still work)")
     srv = await asyncio.start_server(handle, CFG["listen"], CFG["port"])
-    log("nfproxy listening on %s:%d  lead=%ss ring=%sMB vod_ahead=%sMB prefer=%s" % (CFG["listen"], CFG["port"], CFG["lead"], CFG["ring_mb"], CFG["vod_ahead_mb"], CFG["prefer"]))
+    log("nfproxy", VERSION, "listening on %s:%d  lead=%ss ring=%sMB vod_ahead=%sMB prefer=%s" % (CFG["listen"], CFG["port"], CFG["lead"], CFG["ring_mb"], CFG["vod_ahead_mb"], CFG["prefer"]))
     asyncio.ensure_future(reaper())
     asyncio.ensure_future(lagmon())
     async with srv: await srv.serve_forever()
