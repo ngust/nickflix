@@ -105,11 +105,11 @@ function epgPump() {
   while (EPG.run < 2 && EPG.q.length) {
     var j = EPG.q.shift(); EPG.run++;
     (function (j) {
-      api("get_short_epg", "stream_id=" + j.id + "&limit=3", 10000).then(function (d) {
+      api("get_short_epg", "stream_id=" + j.id + "&limit=4", 10000).then(function (d) {
         var L = (d && d.epg_listings) || [], now = Date.now() / 1000, v = [];
         L.forEach(function (x) { var s = +x.start_timestamp, e = +x.stop_timestamp || +x.end_timestamp; if (e > now) { var t = b64(x.title); if (!EPG_PLACEHOLDER.test(String(t).trim())) v.push({ t: t, s: s * 1000, e: e * 1000 }); } });
         v.sort(function (a, b) { return a.s - b.s; });
-        return v.slice(0, 2);
+        return v.slice(0, 3);
       }).catch(function () { return []; }).then(function (v) { EPG.c[j.id] = { t: Date.now(), v: v }; EPG.run--; j.res(v); epgPump(); });
     })(j);
   }

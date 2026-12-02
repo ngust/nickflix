@@ -44,7 +44,10 @@ PB.sess = pbNewSess();
 function pbBufFor(live) {
   var B = PB.BUF[pbCfg().buf], a = live ? B.live : B.vod, k = PB.sess ? PB.sess.boost : 1;
   if (pxCfg().on && PX.ok === false) k = Math.max(k, 1.5);
-  return { play: Math.max(4, Math.round(a[0] * k)), resume: Math.max(4, Math.round(a[1] * k)), to: Math.round(B.to * Math.max(1, k)), gap: B.gap, refill: B.refill };
+  var out = { play: Math.max(4, Math.round(a[0] * k)), resume: Math.max(4, Math.round(a[1] * k)), to: Math.round(B.to * Math.max(1, k)), gap: B.gap, refill: B.refill };
+  /* 4.18: through the home proxy a movie arrives in a fast burst at the start (tens of MB/s), so start with a deeper cushion for free */
+  if (!live && pxCfg().on && PX.ok === true) { out.play = Math.max(out.play, 24); out.resume = Math.max(out.resume, 32); out.to = Math.max(out.to, 40); }
+  return out;
 }
 
 /* ---------- diagnostics ring buffer ---------- */
@@ -210,6 +213,7 @@ function pxMaybePromote() {
   pxDirectBadge();
   if (!P.open || PX.ok !== true || PX.flipping) return;
   if (!pxDirectNow()) return;
+  if (PX.downAt && Date.now() - PX.downAt < 90000) return;   // 4.18: after a proxy failure stay direct for 90 s (no flapping)
   toastSafe("Switching to the home proxy\u2026");
   pxFlip("proxy-up");
 }
@@ -262,6 +266,7 @@ playURL = function (url) {
   pbOpen(url, gen);
 };
 function pbOpen(url, gen) {
+  PB.openAt = Date.now();
   var resume = P.resume, live = !P.vod, BF = pbBufFor(live);
   P.curURL = url; PB.lastT = -1; PB.lastMove = Date.now(); PB.bufAt = 0; try { pxDirectBadge(); } catch (ePx) {}
   if (!avOK()) {   // browser / emulator fallback: keep the 4.6 HTML5 path, add stall handling
@@ -348,7 +353,7 @@ function pbTrouble(kind, why) {
   if (!P.started && /NOT_SUPPORTED|INVALID_URI|NO_SUCH_FILE/.test(why || "") && P.ui < P.urls.length - 1) { P.ui++; playURL(P.urls[P.ui]); return; }
   PB.tries++;
   if (PB.tries === 2 && pxIsOurs(P.curURL || "")) {
-    pxCheck(function (ok) { if (ok === false && P.open) { pdiag("proxy-down", ""); toastSafe("Home proxy not answering \u2013 playing direct"); if (!P.vod) { P.urls = liveURLs(P.item); P.ui = 0; } } });
+    pxCheck(function (ok) { if (ok === false && P.open) { pdiag("proxy-down", ""); PX.downAt = Date.now(); toastSafe("Home proxy not answering \u2013 playing direct"); if (!P.vod) { P.urls = liveURLs(P.item); P.ui = 0; } } });
   }
   var max = P.vod ? 4 : PB.maxTries;
   if (PB.tries > max) {
@@ -359,6 +364,10 @@ function pbTrouble(kind, why) {
   // after 3 failed tries on live, flip HLS <-> TS
   if (!P.vod && PB.tries === 4 && P.urls.length > 1) { P.ui = (P.ui + 1) % P.urls.length; pdiag("switch-fmt", pbFmtOf(P.urls[P.ui])); }
   var delay = [0, 1000, 2000, 4000, 6000, 8000, 10000, 12000, 15000][Math.min(PB.tries, 8)];
+  /* 4.18: retry cooldown - the proxy already resumes the provider by itself, so give it a moment; never reopen faster than every 1.5 s */
+  if (pxIsOurs(P.curURL || "") && PB.tries === 1) delay = 700;
+  delay = Math.max(delay, 1500 - (Date.now() - (PB.openAt || 0)));
+  if (delay < 0) delay = 0;
   P.started = P.vod ? P.started : false;
   pbBadge("Reconnecting\u2026" + (PB.tries > 1 ? " (" + PB.tries + ")" : ""));
   osd(null, hintText(), false);
@@ -521,6 +530,10 @@ function pbStep(inTrouble, msg, diag) {
 /* controlled reopen (same as a reconnect, but on purpose) */
 function pbReopen(why) {
   if (!P.open) return;
+  /* 4.18: storm guard - at most 3 reopens in 20 s; more are folded into one reopen 6 s later */
+  var nowT = Date.now(); PB.ro = (PB.ro || []).filter(function (t) { return nowT - t < 20000; });
+  if (PB.ro.length >= 3) { if (!PB.roDefer) { pdiag("reopen-throttled", why || ""); PB.roDefer = setTimeout(function () { PB.roDefer = null; PB.ro = []; pbReopen(why); }, 6000); } return; }
+  PB.ro.push(nowT);
   var at = 0; try { if (P.vod && P.useAV) at = webapis.avplay.getCurrentTime() || 0; else if (P.vod) at = $("video").currentTime * 1000; } catch (e) {}
   ++PB.gen; clearTimeout(PB.rcT);
   if (P.vod && at > 0) P.resume = Math.max(0, at - 2000);

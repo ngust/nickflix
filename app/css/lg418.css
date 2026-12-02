@@ -1,0 +1,57 @@
+/* 4.18 Live TV guide + unified player look. One accent: yellow #FFD400. Red is only the LIVE badge. */
+.lv-bar div{background:#FFD400}
+#lv-panel .lvp-row.cur .lvp-name{color:#FFD400}
+#lg{position:absolute;left:0;top:120px;width:1920px;height:960px;z-index:5;box-sizing:border-box;padding:6px 72px 0;font-family:sans-serif;color:#fff}
+#lg.hidden{display:none}
+#lg .lg-g{position:absolute;left:72px;top:6px;width:400px}
+#lg .lg-c{position:absolute;left:512px;top:6px;width:790px}
+#lg .lg-p{position:absolute;left:1346px;top:6px;width:502px;height:860px;box-sizing:border-box;padding:30px 34px;border-radius:22px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.08)}
+#lg .lg-p.empty{background:none;border-color:transparent}
+#lg .lg-h{font:800 38px/1 sans-serif;margin:6px 0 20px;display:flex;align-items:baseline;justify-content:space-between;height:40px}
+#lg .lg-cnt{font:600 22px/1 sans-serif;color:#8a8a92}
+#lg .lg-empty{font:600 28px/1.4 sans-serif;color:#8a8a92;margin-top:30px}
+#lg .lg-grow{display:flex;align-items:center;justify-content:space-between;height:78px;margin-bottom:6px;padding:0 24px;border-radius:14px;border:4px solid transparent;box-sizing:border-box;color:#b4b4bc}
+#lg .lg-gn{font:700 31px/1 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lg .lg-gs{font:500 20px/1 sans-serif;color:#767680;margin-left:14px;white-space:nowrap}
+#lg .lg-grow.sel{background:rgba(255,255,255,.10);color:#fff}
+#lg .lg-grow.f{border-color:#FFD400;background:rgba(255,212,0,.14);color:#fff}
+#lg .lg-more{position:absolute;right:6px;font:700 20px/1 sans-serif;color:#767680;text-align:center;width:36px}
+#lg .lg-g .lg-more.up,#lg .lg-c .lg-more.up{top:48px}
+#lg .lg-g .lg-more.dn{top:896px}
+#lg .lg-c .lg-more.dn{top:886px}
+#lg .lg-sec{height:46px;display:flex;align-items:center;gap:14px;font:800 20px/1 sans-serif;letter-spacing:2px;text-transform:uppercase;color:#FFD400;padding:12px 8px 0}
+#lg .lg-tag{font:700 16px/1 sans-serif;color:#9a9aa2;border:1px solid #555;border-radius:5px;padding:3px 7px;letter-spacing:1px}
+#lg .lg-row{display:flex;align-items:center;height:96px;margin-bottom:6px;padding:0 20px;border-radius:14px;border:4px solid transparent;box-sizing:border-box;background:rgba(255,255,255,.04)}
+#lg .lg-row.sel{background:rgba(255,255,255,.10)}
+#lg .lg-row.f{border-color:#FFD400;background:rgba(255,212,0,.14)}
+#lg .lg-row.more{justify-content:center;font:700 26px/1 sans-serif;color:#b4b4bc}
+#lg .lg-logo{width:132px;height:68px;flex:none;margin-right:22px}
+#lg .lg-logo .art{border-width:0!important;border-radius:10px;width:100%;height:100%}
+#lg .lg-logo .art img{padding:6px 10px!important}
+#lg .lg-logo .art>div,#lg .lg-logo .art span{font-size:16px!important;line-height:1.1!important}
+#lg .lg-m{flex:1;min-width:0}
+#lg .lg-name{font:700 28px/1.2 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lg .lg-now{font:500 22px/1.3 sans-serif;color:#b8b8c0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px}
+#lg .lg-row .lv-bar{height:5px;flex:none}
+#lg .lg-left{flex:none;margin-left:18px;font:700 20px/1 sans-serif;color:#8a8a92;white-space:nowrap}
+#lg .lgp-logo{width:434px;height:190px;margin-bottom:22px}
+#lg .lgp-logo .art{border-width:0!important;border-radius:14px;width:100%;height:100%}
+#lg .lgp-logo .art img{padding:16px 24px!important}
+#lg .lgp-name{font:700 30px/1.2 sans-serif;color:#ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lg .lgp-cat{font:500 22px/1.2 sans-serif;color:#8a8a92;margin:8px 0 18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lg .lgp-cat .lv-live{font-size:17px;padding:3px 10px}
+#lg .lgp-now{font:800 40px/1.2 sans-serif;color:#fff;margin-bottom:16px;max-height:100px;overflow:hidden}
+#lg .lgp-now.dim{font-size:28px;font-weight:600;color:#9a9aa2}
+#lg .lg-p .lv-bar{height:9px;margin-bottom:12px}
+#lg .lgp-time{font:600 22px/1.3 sans-serif;color:#b8b8c0;margin-bottom:26px;min-height:28px}
+#lg .lgp-nl{display:flex;align-items:baseline;gap:14px;margin-bottom:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,.10)}
+#lg .lgp-nk{font:800 16px/1 sans-serif;letter-spacing:2px;color:#FFD400;width:96px;flex:none}
+#lg .lgp-nt{font:700 24px/1.25 sans-serif;color:#eee;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lg .lgp-ns{font:600 20px/1 sans-serif;color:#8a8a92;flex:none}
+#lg .lgp-hint{position:absolute;left:34px;right:34px;bottom:26px;font:700 22px/1 sans-serif;color:#FFD400}
+#lg .lgp-empty{font:600 26px/1.3 sans-serif;color:#767680;margin-top:40px}
+#lg .lg-hint{position:absolute;left:72px;right:72px;top:896px;height:40px;font:600 22px/40px sans-serif;color:#767680;white-space:pre}
+body.lg-on #lv-dock{display:none}
+/* player: info banner + channel list share the guide's look */
+.lvp-row{border-radius:14px;background:rgba(255,255,255,.04)}
+.lvp-row.f{border-color:#FFD400;background:rgba(255,212,0,.14)}

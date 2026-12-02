@@ -242,14 +242,11 @@ with sync_playwright() as p:
     chk('backup_has_ratings', ev('()=>{var k=bkCollect();var d=JSON.parse(k.nf_p_p1);return Object.keys(d.rt||{}).length>=2}'))
     # ---- 8. Live TV news
     ev('()=>{V.page=null;V.navIdx=TAB_VIEWS.indexOf("live");buildView("live")}'); time.sleep(7)
-    hub = ev('()=>V.rows.map(r=>[r.spec.title,(r.items||[]).map(i=>i.n)])'); R['hub'] = [[t, n[:6]] for t, n in hub]
-    ni = next((i for i, (t, n) in enumerate(hub) if t.startswith('\U0001F4F0 News')), -1)
-    chk('hub_news_row_top', 0 <= ni <= 1 and len(hub[ni][1]) == 4, ni)
-    ln = next((n for t, n in hub if 'Live news now' in t), [])
-    chk('live_news_now', any('CBC' in x for x in ln) and any('CNN' in x for x in ln) and any('BBC' in x or 'AL JAZEERA' in x.upper() for x in ln), ln)
-    ev('()=>{var i=V.rows.findIndex(r=>r.spec.news);V.zone="rows";V.r=i;V.rows[i].col=0;applyFocus()}'); time.sleep(2)
-    pg.screenshot(path=SHOTS + '/v414_tv_hub_news.png')
-    pg.keyboard.press('Enter'); time.sleep(5)   # first tile = Canada (two clicks from the hub: down/OK)
+    ev('()=>{V.zone="lg";LG.col="g";lgSelectGroup(LG.groups.findIndex(g=>g.id==="news"))}'); time.sleep(8)
+    ln = ev('()=>LG.chs.map(i=>i.n)'); R['guide_news'] = ln[:12]
+    chk('guide_news_group', any('CBC' in x for x in ln) and any('CNN' in x for x in ln) and any('BBC' in x or 'AL JAZEERA' in x.upper() for x in ln), ln[:12])
+    pg.screenshot(path=SHOTS + '/v414_tv_guide_news.png')
+    ev('()=>openLivePage("news:CA")'); time.sleep(5)
     ca = ev('()=>[pageTitle(),V.rows.map(r=>[r.spec.title,(r.items||[]).map(i=>i.n)])]'); R['news_ca'] = [ca[0], [[t, n[:8]] for t, n in ca[1]]]
     feat = ca[1][0][1] if ca[1] else []
     chk('news_canada', ca[0] == 'News \u203a Canada' and sum(1 for k in ['CBC NEWS', 'CTV NEWS', 'GLOBAL NEWS', 'CP24'] if any(k in x.upper() for x in feat)) == 4, feat)

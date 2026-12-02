@@ -4,7 +4,7 @@
       what's up next. No guide data: it says so and shows the channel's group instead.
    2) Player info card (live): logo, channel number in the list, LIVE badge, now / time / progress / next.
       It shows on tune, on zap (instantly, before the stream connects) and on OK / INFO.
-   3) Channel list in the player: LEFT, RIGHT or CH LIST opens a list of the channels you came from, each with what's
+   3) Channel list in the player: LEFT or CH LIST opens a list of the channels you came from, each with what's
       on now. UP/DOWN move, OK tunes (the old stream is closed first; one connection), BACK or RIGHT closes.
    Guide data comes from the existing get_short_epg queue (getEpg); no extra stream connections. */
 "use strict";
@@ -157,7 +157,7 @@ function lvPanelKey(k) {
   var s = LV.pl, n = s.list.length; lvPanelIdle();
   if (k === "up") { LV.pi = (LV.pi - 1 + n) % n; lvPanelDraw(); }
   else if (k === "down") { LV.pi = (LV.pi + 1) % n; lvPanelDraw(); }
-  else if (k === "back" || k === "right" || k === "left") lvPanelClose();
+  else if (k === "back" || k === "right") lvPanelClose();
   else if (k === "enter") {
     var it = s.list[LV.pi]; lvPanelClose();
     if (P.item && it.id === P.item.id) { osd(null, hintText(), false); return; }
@@ -172,10 +172,11 @@ window.addEventListener("keydown", function (e) {
     return;
   }
   if (P.vod) return;
-  if (k === "left" || k === "right" || c === 10073) { e.preventDefault(); e.stopImmediatePropagation(); lvPanelOpen(); return; }
+  if (k === "left" || c === 10073) { e.preventDefault(); e.stopImmediatePropagation(); lvPanelOpen(); return; }
+  if (k === "right") { e.preventDefault(); e.stopImmediatePropagation(); osdEpg(P.item); osd(null, hintText(), false); return; }   // 4.18: only LEFT / CH LIST open the list
   if (c === 457) { e.preventDefault(); e.stopImmediatePropagation(); osdEpg(P.item); osd(null, hintText(), false); }
 }, true);
 var _closePlayer417 = closePlayer;
 closePlayer = function () { lvPanelClose(); return _closePlayer417.apply(this, arguments); };
 var _hintText417 = hintText;
-hintText = function () { var h = _hintText417(); return P.vod ? h : h.replace("BACK  exit", "\u25C0 \u25B6  channel list      BACK  exit"); };
+hintText = function () { var h = _hintText417(); return P.vod ? h : h.replace("BACK  exit", "\u25C0  channel list      BACK  exit"); };

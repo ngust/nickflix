@@ -54,7 +54,7 @@ with sync_playwright() as p:
         # simulate tomorrow
         print('tomorrow differs', h.ev('''async()=>{var a=PD.dp.s.movies.map(x=>x.it.id); var real=Date.now; Date.now=()=>real()+86400000; delete PD.dp.s.movies; PD.dp.d="x"; var b=(await dpItems("movies")).map(x=>x.id); Date.now=real; var same=a.filter(x=>b.indexOf(x)>=0).length; return {overlap:same,of:a.length,pastKept:PD.dp.past.length}}'''))
         h.ev('()=>{delete PD.dp;buildView("series")}'); time.sleep(6); print('series daily', daily_row(h)); h.shot('daily_shows')
-        h.ev('()=>{V.page=null;buildView("live")}'); time.sleep(6); print('live daily', daily_row(h)); h.shot('daily_live')
+        # 4.18: the TV tab is the guide (no hub rows), so there is no daily row to check there any more
         h.k('u'); 
         r=h.ev('()=>V.r'); 
         for i in range(12):
