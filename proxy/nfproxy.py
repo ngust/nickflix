@@ -54,6 +54,8 @@ def now(): return time.monotonic()
 def redact(p): return re.sub(r"^/(live|movie|series)/[^/]+/[^/]+/", r"/\1/*/*/", p)
 def log(*a):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, flush=True)
+DIAG = []          # 4.17.1: events pushed by the TV app (stalls, reopens, errors) - GET /diag
+LAG = {"max": 0.0, "n250": 0, "win": []}   # event-loop lag monitor: (t, lag) of the last 60 s
 STATS = {"started": time.time(), "upstream_opens": 0, "upstream_drops": 0, "client_conns": 0, "hls_fallbacks": 0, "vod_resumes": 0, "last_error": ""}
 
 # ---------------------------------------------------------------- upstream HTTP
@@ -244,7 +246,7 @@ async def serve_live(path, w):
             if d is None:   # fell off the back of the ring (client too slow) -> jump
                 pos = R.aligned(R.start); continue
             if d:
-                w.write(d); pos += len(d); quiet = now(); await w.drain(); continue
+                w.write(d); pos += len(d); V.sent = getattr(V, 'sent', 0) + len(d); quiet = now(); await w.drain(); continue
             if now() - quiet > CFG["client_stall"]: log("client live: no data for %ds, closing" % CFG["client_stall"]); break
             ev = R.ev
             try: await asyncio.wait_for(ev.wait(), 2)
@@ -483,6 +485,15 @@ async def handle(r, w):
         if path == "/status":
             body = json.dumps(status(), indent=1).encode()
             w.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body); return
+        if path == "/diag":
+            if meth == "OPTIONS": w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
+            if meth in ("POST", "PUT"):
+                n = min(int(headers.get("content-length", "0") or 0), 4096)
+                body = (await asyncio.wait_for(r.readexactly(n), 5)).decode("utf-8", "replace") if n > 0 else ""
+                DIAG.append("%s %s" % (time.strftime("%H:%M:%S"), body.replace("\n", " ")[:300])); del DIAG[:-300]
+                if "stall" in body or "error" in body: log("tv-diag:", body[:200])
+                return reply(w, 200, {"ok": True})
+            return reply(w, 200, {"ok": True, "events": DIAG[-300:]})
         if path.startswith("/backup/") or path == "/backup":
             await serve_backup(meth, target, headers, r, w); return
         if meth == "OPTIONS":
@@ -504,12 +515,23 @@ def status():
     lm = (bk_read() or {}).get("meta") or {}
     s["backup"] = {"version": "4.12", "copies": len(bk_files()), "latest_ts": lm.get("ts"), "latest_profiles": lm.get("profiles"), "latest_default": lm.get("default")}
     if L: s["live"] = {"stream": redact(L.key), "mode": L.mode, "clients": L.clients, "cushion_s": round(L.ring.secs(), 1), "kbps": int(L.ring.rate * 8 / 1000), "drops": L.drops, "since_data_s": round(now() - L.ring.last_data, 1)}
-    if V: s["vod"] = {"file": redact(V.path), "clients": V.clients, "ahead_mb": round((V.we - V.want) / 1048576, 1), "size_mb": round((V.size or 0) / 1048576, 1)}
+    t = now(); win = [x for x in LAG["win"] if t - x[0] < 60]; s["loop_lag"] = {"max60_ms": int(max([x[1] for x in win] or [0]) * 1000), "over250ms_60s": sum(1 for x in win if x[1] > 0.25)}
+    if V: s["vod"] = {"file": redact(V.path), "clients": V.clients, "ahead_mb": round((V.we - V.want) / 1048576, 1), "size_mb": round((V.size or 0) / 1048576, 1), "send_mbps": round(getattr(V, "send_rate", 0.0) * 8 / 1e6, 2)}
     return s
 
+async def lagmon():
+    while True:
+        t0 = now(); await asyncio.sleep(0.1); lag = now() - t0 - 0.1
+        LAG["win"].append((now(), lag)); del LAG["win"][:-1200]
+
 async def reaper():
+    last = (now(), 0)
     while True:
         await asyncio.sleep(1)
+        V0 = STATE["vod"]
+        if V0:
+            t = now(); sent = getattr(V0, "sent", 0); inst = (sent - last[1]) / max(0.001, t - last[0]) if sent >= last[1] else 0
+            V0.send_rate = getattr(V0, "send_rate", 0.0) * 0.7 + inst * 0.3; last = (t, sent)
         for k in ("live", "vod"):
             X = STATE[k]
             if X and X.clients <= 0 and now() - X.idle_since > CFG["idle"]:
@@ -524,6 +546,7 @@ async def main():
     srv = await asyncio.start_server(handle, CFG["listen"], CFG["port"])
     log("nfproxy listening on %s:%d  lead=%ss ring=%sMB vod_ahead=%sMB prefer=%s" % (CFG["listen"], CFG["port"], CFG["lead"], CFG["ring_mb"], CFG["vod_ahead_mb"], CFG["prefer"]))
     asyncio.ensure_future(reaper())
+    asyncio.ensure_future(lagmon())
     async with srv: await srv.serve_forever()
 
 if __name__ == "__main__":

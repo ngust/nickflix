@@ -55,6 +55,16 @@ function pdiag(ev, extra) {
     if (L.length > 120) L = L.slice(-120);
     lsSet("nf_pdiag", L);
   } catch (e) {}
+  try { pdiagPush(ev, extra); } catch (e2) {}
+}
+/* 4.17.1: live copy of every diagnostic event to the home proxy (GET <proxy>/diag), so stalls can be read while
+   the show is playing (the NAS profile backup is skipped during playback). Fire-and-forget, never blocks playback. */
+function pdiagPush(ev, extra) {
+  if (ev === "bitrates" || !window.XMLHttpRequest) return;
+  var h = (typeof pxHost === "function") ? pxHost() : ""; if (!h || typeof PX === "object" && PX.ok !== true) return;
+  var x = new XMLHttpRequest(); x.open("POST", h + "/diag", true); x.timeout = 3000; x.setRequestHeader("Content-Type", "text/plain");
+  var pos = ""; try { if (P.open && P.useAV && window.webapis && webapis.avplay) pos = " t=" + Math.round(webapis.avplay.getCurrentTime() / 1000); } catch (e3) {}
+  x.send(ev + " ch=" + (P.item ? String(P.item.n || "").slice(0, 30) : "") + " x=" + String(extra || "").slice(0, 60) + pos + " v=" + (P.vod ? "vod" : "live") + " url=" + (P.curURL && pxIsOurs(P.curURL) ? "proxy" : "direct"));
 }
 function pdiagSummary(hours) {
   var L = lsGet("nf_pdiag", null) || [], since = Date.now() - (hours || 24) * 3600000, s = { stall: 0, rc: 0, err: 0, end: 0, fail: 0, refill: 0, down: 0 };
@@ -188,6 +198,9 @@ function pxRewrite(url) {
 }
 function pxFlip(why) {
   if (!P.open || PX.flipping) return;
+  /* 4.17.1: never flip the same playback more than once a minute (the Nov 30 log shows a reopen every 3 s / 20 s) */
+  if (PX.lastFlip && Date.now() - PX.lastFlip < 60000 && PX.lastFlipOpen === P.curURL) { pdiag("flip-skipped", why || ""); return; }
+  PX.lastFlip = Date.now(); PX.lastFlipOpen = P.curURL;
   PX.flipping = true;
   pdiag("route", why || "flip");
   try { pbReopen(why || "px-flip"); } catch (e) { PX.flipping = false; return; }
