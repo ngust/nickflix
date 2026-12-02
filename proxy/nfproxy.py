@@ -259,17 +259,34 @@ async def serve_live(path, w):
 class Vod:
     def __init__(self, path):
         self.path = path; self.url = CFG["upstream"] + path; self.size = None; self.ctype = "video/mp4"
-        self.ws = 0; self.buf = bytearray(); self.want = 0; self.task = None; self.closed = False; self.up = None
+        self.ws = 0; self.chunks = []; self.offs = []; self.we = 0; self.want = 0; self.task = None; self.closed = False; self.up = None
         self.ev = asyncio.Event(); self.err = None; self.clients = 0; self.idle_since = now(); self.paused = False
-    @property
-    def we(self): return self.ws + len(self.buf)
+    # 4.17.1: the read-ahead window is a list of 64 KB chunks (like the live Ring), NOT one big bytearray.
+    # The old bytearray made every 1 MB served to the TV copy up to 160 MB (slice before truncate) and re-copied the
+    # whole window whenever it grew, which blocked the single event loop for 0.3-1.8 s on the NAS and capped the
+    # TV's download rate near real-time (see nf-buffer-dec1.md).
+    def reset(self, off): self.ws = self.we = off; self.chunks = []; self.offs = []
+    def add(self, d): self.chunks.append(d); self.offs.append(self.we); self.we += len(d)
+    def trim(self, keep):
+        n = 0
+        while n < len(self.chunks) - 1 and self.offs[n] + len(self.chunks[n]) <= keep: n += 1
+        if n: del self.chunks[:n]; del self.offs[:n]; self.ws = self.offs[0]
+    def get(self, pos, limit=1 << 20):
+        """up to `limit` bytes starting at pos (ws <= pos < we), joined from at most a few chunks"""
+        i = max(0, bisect.bisect_right(self.offs, pos) - 1); out = []; got = 0
+        while i < len(self.chunks) and got < limit:
+            c = self.chunks[i]; o = self.offs[i]
+            c = c[pos + got - o:] if o < pos + got else c
+            if got + len(c) > limit: c = c[:limit - got]
+            out.append(c); got += len(c); i += 1
+        return b"".join(out)
     def notify(self): self.ev.set(); self.ev = asyncio.Event()
     async def start(self, off):
         had = self.up is not None
         if self.task: self.task.cancel()
         if self.up: self.up.close(); self.up = None
         if had: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.4"))))   # let the provider see the close first (1 connection)
-        self.ws = off; self.buf = bytearray(); self.want = off; self.err = None
+        self.reset(off); self.want = off; self.err = None
         self.task = asyncio.ensure_future(self.run())
     async def run(self):
         backoff = [0.5, 1, 2, 4, 6, 8, 10]; fails = 0
@@ -289,9 +306,8 @@ class Vod:
                         await asyncio.sleep(0.25); continue
                     d = await self.up.read(CHUNK, 25)
                     if not d: break
-                    self.buf += d; fails = 0
-                    keep = self.want - 8 * 1048576   # trim what the TV has already played (keep 8 MB for small seeks back)
-                    if keep > self.ws: del self.buf[:keep - self.ws]; self.ws = keep
+                    self.add(d); fails = 0
+                    self.trim(self.want - 8 * 1048576)   # drop what the TV has already played (keep 8 MB for small seeks back)
                     self.notify()
                 self.up.close(); self.up = None
                 if self.size is not None and self.we >= self.size: self.notify(); return
@@ -339,7 +355,7 @@ async def serve_vod(path, headers, w):
         while pos <= last and not V.closed:
             V.want = pos
             if V.ws <= pos < V.we:
-                d = bytes(V.buf[pos - V.ws: min(V.we, last + 1) - V.ws][:1 << 20])
+                d = V.get(pos, min(1 << 20, last + 1 - pos))
                 w.write(d); pos += len(d); quiet = now(); await w.drain(); continue
             if pos < V.ws or pos > V.we + 2 * 1048576:   # another request moved the window; follow this client
                 async with GATE:

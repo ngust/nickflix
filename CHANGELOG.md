@@ -2,6 +2,9 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## Unreleased (branch proxy-vod-ring-fix, proxy only, not deployed)
+- **nfproxy: fix movie/series buffering.** The VOD read-ahead window was one 160 MB bytearray; every 1 MB sent to the TV copied up to 160 MB first and the window was re-copied as it grew, blocking the proxy for 0.3-2.2 s several times a minute on the NAS. The window is now a list of 64 KB chunks (like the live ring), so serving 1 MB costs ~0.1 ms.
+
 ## 4.17.0
 - **Pause bar with time left.** Pausing a movie, show or NAS title shows the progress bar with elapsed time, time left (e.g. "−37:12 left") and when it will end ("ends 10:42 PM"), plus a big pause mark. It stays while paused and hides about 2.5 s after play resumes. You can scrub while paused; the title stays paused at the new spot.
 - **Hold to seek, faster the longer you hold.** Holding ◀ / ▶ or ⏪ / ⏩ ramps up by itself: 10 s steps, then 30 s after 1.2 s, 1 min after 2.5 s, 2 min after 4 s and 5 min after 6 s (5 steps a second). Half an hour goes by in under 6 s. The bar shows the target time, how far it will jump and the speed level (▶▶ with 5 bars). Nothing is sent to the stream while you hold: exactly one seek when you let go (or OK). Taps still add 10 s each; BACK cancels. The ramp runs on a timer, so it works the same whatever key-repeat rate the remote has; if the TV loses a key-up the hold stops on its own.
