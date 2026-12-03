@@ -27,3 +27,8 @@ and `NF_NAS_USER` first. The password is typed into its window, kept in memory o
 
 ## Rollback
 `docker compose down` (or `./nfproxy.sh stop`) and set the NickFlix setting Off.
+
+## Updates and autostart
+In-place updates (without losing `nfproxy.env`): see `DEPLOY.md`.
+Crash / hang restarts and coming back after a NAS reboot: see `AUTOSTART.md`.
+

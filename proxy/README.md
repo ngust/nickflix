@@ -24,7 +24,8 @@ Stdlib-only Python 3.7+, single file. Memory ≈ ring + VOD read-ahead + ~30 MB.
 * **Container Station (preferred):** copy this folder to the NAS (e.g. `/share/Container/nfproxy`), create
   `nfproxy.env` from `nfproxy.env.example`, then `docker compose up -d --build` (or Container Station →
   Applications → Create → paste `docker-compose.yml`).
-* **Native:** Python3 QPKG/Entware python3 → `./nfproxy.sh start` (add to QTS autorun for reboot survival).
+* **Native:** Python3 QPKG/Entware python3 → `./nfproxy.sh start`. First-time steps: `INSTALL.md`.
+  In-place updates: `DEPLOY.md`. Crash / hang restarts and reboot hooks: `AUTOSTART.md`.
 
 Then in NickFlix put the address in `config.js` → `proxyUrls: ["http://<nas>:8765"]`, rebuild, and switch
 **Settings › Playback › Home buffering proxy** to On. If the proxy stops answering, NickFlix plays direct.
