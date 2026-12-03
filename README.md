@@ -9,6 +9,30 @@ NickFlix does **not** include, sell, or point to any streams or provider
 logins. You must use your own **legal** IPTV subscription (and/or your own
 NAS media). Using this app with an unauthorized service is not allowed.
 
+## Screenshots
+
+![Live TV guide](screenshots/live-guide.png)
+
+| Channel list and now/next preview | In-player channel list |
+|---|---|
+| ![](screenshots/live-guide-channels.png) | ![](screenshots/player-list.png) |
+
+![Player info banner](screenshots/player-banner.png)
+
+| Pause bar with time left | Hold-to-seek, accelerating the longer you hold |
+|---|---|
+| ![](screenshots/pause-bar.png) | ![](screenshots/hold-seek.png) |
+
+![Movies](screenshots/movies.png)
+
+![Title details](screenshots/details.png)
+
+![Search, with the voice key](screenshots/search.png)
+
+| Intro (neon) | Intro (stripes) |
+|---|---|
+| ![](screenshots/intro-neon.png) | ![](screenshots/intro-stripes.png) |
+
 ![Settings](screenshots/settings.png)
 
 | Avatar picker | Scrubbing | Reconnecting |
@@ -29,7 +53,7 @@ NAS media). Using this app with an unauthorized service is not allowed.
 - Several shuffled intro styles, plus an optional mini intro before a title
 - Profile backup to the TV and, if you run the proxy, to the NAS
 
-See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.18.2).
+See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.18.3).
 
 ## Requirements
 

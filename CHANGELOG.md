@@ -2,6 +2,10 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## 4.18.3
+Docs only; the TV app and the proxy are unchanged at 4.18.0 / 4.18.1.
+- README gallery expanded with screenshots of the Live TV three-column guide, the player info banner and channel list, the pause bar with time left, hold-to-seek, search (results and the voice key), two intro styles, movies browsing, and a title details page. All new shots use a test profile (Alex) and a mock catalogue.
+
 ## 4.18.2
 Docs and repo only; the TV app and the proxy are unchanged at 4.18.0 / 4.18.1.
 - MIT license (Copyright 2026 Nicholas Gust).
