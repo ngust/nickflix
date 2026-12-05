@@ -30,3 +30,6 @@ proxy/INSTALL-*.md
 *.log
 screenshots/test-*
 tests/screenshots/
+proxy/private/
+subs-cache/
+opensubtitles.*

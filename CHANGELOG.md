@@ -2,6 +2,20 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## 4.19.0
+TV app 4.19.0 and nfproxy 4.19.0 (December 5).
+- **Subtitles.**
+  - Pause bar: press UP for the CC button; OK turns subtitles on or off, LEFT / RIGHT picks a track (tracks inside the video, a downloaded or NAS file, or "Find subtitles online"), DOWN or BACK leaves. The remote's CC key toggles subtitles anywhere in the player, live TV included. Subtitles move up while the pause bar is showing.
+  - Sources, best first: AVPlay TEXT tracks in the preferred language (also live captions when a channel carries them), a sidecar `.srt` next to a My Media file, then OpenSubtitles.com through the home proxy (by IMDb / TMDB id, or title + year; episodes by series id + season + episode).
+  - Settings › Subtitles (per profile): on by default or not, preferred + fallback language (22 languages), 8 text styles (Classic, Yellow, Boxed, Large high-contrast, Small minimal, Cinema, Neon, Retro terminal) with a live preview, size (4), background (style default / none / 25-100%), position (bottom / raised / top), timing offset in 0.5 s steps (±10 s), prefer SDH, and "Download subtitles when missing".
+  - SRT and WebVTT parsing on the TV; italics kept, other markup stripped.
+- **nfproxy 4.19.0:** `/subs/status`, `/subs/find`, `/subs/best`, `/subs/srt`, `/subs/nas`. OpenSubtitles key in `private/opensubtitles.key` on the NAS (never on the TV or in git), downloads cached in `subs-cache/`, searches cached 3 days, optional account login for a bigger quota, sidecar files via `NF_MEDIA_MAP`. `/status` shows a `subs` block.
+- **Curation (all profiles).**
+  - Music and art documentaries are removed: the "Music & Culture" documentary collection is gone, and every curated row drops music, concert, art, fashion and dance documentaries and music-genre titles.
+  - 25 new themes (52 in all): heist movies, 80s action, true crime, mind-benders, Westerns, war epics, cyberpunk & AI, nature & wilderness, mining & gold rush, road trips, hidden gems, disaster, creature features, spy thrillers, courtroom, revenge, martial arts, time travel, after the end of the world, seafaring & pirates, pilots & flight, prison breaks, Alaska / Yukon & the far North, buddy cops, hunting / fishing & outdoor life.
+  - 8 theme rows a day for Movies and 8 for Shows (was 6), seeded by date + profile: 6 weighted to the profile's taste (genres, ratings, and minutes watched of titles in each theme, learned from now on) plus 2 discovery themes from outside its usual taste. Themes from the last 2 days are held back and titles shown in theme rows in the last 3 days are moved out where a row can spare them.
+- Tests: `tests/t419.py` (parser, pause-bar keys, embedded track via the fake player, OpenSubtitles through nfproxy against a fake API, settings + preview, per-profile storage, curation on 3 dates x 2 profiles). `t416` now expects 8 theme rows, `t418` checks version 4.19.0.
+
 ## 4.18.3
 Docs only; the TV app and the proxy are unchanged at 4.18.0 / 4.18.1.
 - README gallery expanded with screenshots of the Live TV three-column guide, the player info banner and channel list, the pause bar with time left, hold-to-seek, search (results and the voice key), two intro styles, movies browsing, and a title details page. All new shots use a test profile (Alex) and a mock catalogue.

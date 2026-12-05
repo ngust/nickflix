@@ -96,7 +96,7 @@ with sync_playwright() as p:
     chk('F_other_tab_hides_guide', not ev('()=>lgShown()') and ev('()=>getComputedStyle($("rows")).display') != 'none', ev('()=>V.view'))
     ev('()=>{V.navIdx=TAB_VIEWS.indexOf("live");selectTab("live",true)}'); time.sleep(3); chk('F_live_again', lg()['shown'] and lg()['zone'] == 'lg')
     scr = open(os.path.join(HERE, '..', 'app', 'js', 'screens.js')).read(); xml = open(os.path.join(HERE, '..', 'app', 'config.xml')).read()
-    chk('G_version_4_18_0', 'NickFlix 4.18.0' in scr and 'version="4.18.0"' in xml)
+    chk('G_version_4_19_0', 'NickFlix 4.19.0' in scr and 'version="4.19.0"' in xml)   # 4.19: bumped
     # --- H: retry storm guard + deeper VOD cushion on the proxy ---
     ev('()=>{P.open=true;P.vod=true;P.urls=["x"];P.ui=0;window.__ro=0;window.stopMedia=function(){};window.playURL=function(){window.__ro++};PB.ro=[];}')
     ev('()=>{for(var i=0;i<8;i++)pbReopen("t")}'); time.sleep(0.3)

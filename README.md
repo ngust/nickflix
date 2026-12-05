@@ -23,6 +23,10 @@ NAS media). Using this app with an unauthorized service is not allowed.
 |---|---|
 | ![](screenshots/pause-bar.png) | ![](screenshots/hold-seek.png) |
 
+| Subtitles: CC button on the pause bar | Subtitles on (downloaded) |
+|---|---|
+| ![](screenshots/pause-cc-button.png) | ![](screenshots/pause-subtitles.png) |
+
 ![Movies](screenshots/movies.png)
 
 ![Title details](screenshots/details.png)
@@ -45,7 +49,8 @@ NAS media). Using this app with an unauthorized service is not allowed.
 
 - Profiles, avatars, My List, Continue Watching, and per-profile filters and taste
 - Live TV guide (categories, channel list, now/next/later preview) and a simple in-player channel list
-- Movies and Shows with curated rows, collections, quality filters, and daily picks
+- Movies and Shows with curated rows, collections, quality filters, daily picks, and 52 themes that rotate daily per profile
+- Subtitles: tracks inside the video (and live captions), sidecar `.srt` files, and optional OpenSubtitles.com downloads through the home proxy; CC button on the pause bar, 8 text styles with a live preview
 - Sports (NHL + live events), News, and a NAS "My Media" library
 - Netflix-style pause bar (time left and end time) and hold-to-seek that speeds up the longer you hold
 - Resilient playback: buffers, reconnect, optional home buffering proxy on a NAS
@@ -53,7 +58,7 @@ NAS media). Using this app with an unauthorized service is not allowed.
 - Several shuffled intro styles, plus an optional mini intro before a title
 - Profile backup to the TV and, if you run the proxy, to the NAS
 
-See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.18.3).
+See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.19.0).
 
 ## Requirements
 
@@ -82,6 +87,10 @@ accounts and shaky providers. See [`proxy/README.md`](proxy/README.md) and
 Keeping it running across crashes and reboots: [`proxy/AUTOSTART.md`](proxy/AUTOSTART.md).
 
 Turn it on later in the app under Settings › Playback › Home buffering proxy.
+
+Subtitle downloads (optional): get a free API key at opensubtitles.com (API consumers page) and put it on the
+NAS in `<proxy dir>/private/opensubtitles.key` (one line, `chmod 600`), or set `NF_OS_KEY`. The key stays on the NAS;
+the TV only talks to the proxy. Details: [`proxy/README.md`](proxy/README.md#subtitles-419).
 Do not port-forward the proxy off your LAN.
 
 ## Build

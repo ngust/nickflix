@@ -27,6 +27,9 @@ Idle:  upstream closes NF_IDLE seconds after the last TV client leaves (NF_VOD_I
        seeks: only the newest TV request may move the window, 300 ms debounce during seek bursts, 416 past the end, redirect hop not throttled, proxy-side upstream
        errors in GET /diag (tagged "px").
 
+4.19:  subtitles - /subs/status, /subs/find, /subs/best, /subs/srt (OpenSubtitles.com, key in private/opensubtitles.key, cached in
+       subs-cache/), /subs/nas (sidecar .srt via NF_MEDIA_MAP). See the "4.19 subtitles" block below.
+
 GET /health -> ok        GET /status -> JSON (no credentials)
 
 4.12 profile backup (NickFlix keeps its own copy on the TV; this is the off-TV backup):
@@ -40,7 +43,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.18.1"
+VERSION = "4.19.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -584,6 +587,192 @@ async def serve_backup(meth, target, headers, r, w):
         return reply(w, code, obj)
     return reply(w, 404, {"ok": False})
 
+# ---------------------------------------------------------------- 4.19 subtitles (/subs/*)
+# OpenSubtitles.com REST API v1, fetched + cached here so the API key never reaches the TV or git.
+# Key: NF_OS_KEY, or the first line of NF_OS_KEY_FILE (default <this dir>/private/opensubtitles.key, chmod 600).
+# Optional login for a bigger daily download quota: NF_OS_USER / NF_OS_PASS (or private/opensubtitles.env with OS_USER= / OS_PASS=).
+# Sidecar .srt files: NF_MEDIA_MAP="/mnt/array1=/share/Media;..." maps the TV's file paths to folders this proxy can read.
+#   GET /subs/status                     -> {"enabled": bool, "media": bool, ...}
+#   GET /subs/find?imdb=&tmdb=&parent_imdb=&parent_tmdb=&q=&year=&season=&episode=&type=&lang=en,fr&hi=0  -> candidates
+#   GET /subs/best?<same>                -> SRT text of the best match (X-Sub-Lang, X-Sub-Release, X-Sub-File); 404 none, 503 disabled
+#   GET /subs/srt?file_id=N              -> SRT text (download once, then served from the disk cache)
+#   GET /subs/nas?f=<path>&lang=en,fr    -> sidecar <name>.<lang>.srt / <name>.srt
+HERE = os.path.dirname(os.path.abspath(__file__))
+SUBS = {"api": env("NF_OS_API", "https://api.opensubtitles.com/api/v1").rstrip("/"), "dir": env("NF_SUBS_DIR", os.path.join(HERE, "subs-cache")),
+        "keyfile": env("NF_OS_KEY_FILE", os.path.join(HERE, "private", "opensubtitles.key")), "ua": "NickFlix v4.19.0",
+        "token": None, "token_t": 0.0, "base": None, "remaining": None, "reset": None, "last_error": "", "searches": 0, "downloads": 0, "hits": 0, "mem": {}}
+def subs_key():
+    k = os.environ.get("NF_OS_KEY", "").strip()
+    if not k:
+        try:
+            with open(SUBS["keyfile"]) as f: k = f.readline().strip()
+        except Exception: k = ""
+    return k
+def subs_login_cfg():
+    u, p = os.environ.get("NF_OS_USER", ""), os.environ.get("NF_OS_PASS", "")
+    if not u:
+        try:
+            for l in open(os.path.join(os.path.dirname(SUBS["keyfile"]), "opensubtitles.env")):
+                a, _, b = l.strip().partition("=")
+                if a == "OS_USER": u = b.strip()
+                if a == "OS_PASS": p = b.strip()
+        except Exception: pass
+    return u, p
+def subs_media_map():
+    out = []
+    for part in env("NF_MEDIA_MAP", "").split(";"):
+        a, _, b = part.partition("=")
+        if a.strip() and b.strip(): out.append((a.strip().rstrip("/"), b.strip().rstrip("/")))
+    return out
+def subs_http(method, url, body=None, auth=True, raw=False):
+    import urllib.request
+    h = {"User-Agent": SUBS["ua"], "Accept": "application/json" if not raw else "*/*"}
+    if auth: h["Api-Key"] = subs_key()
+    if auth and SUBS["token"]: h["Authorization"] = "Bearer " + SUBS["token"]
+    data = None
+    if body is not None: data = json.dumps(body).encode(); h["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=h, method=method)
+    with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context()) as r:
+        b = r.read(4 * 1048576)
+        return b if raw else json.loads(b.decode("utf-8", "replace") or "{}")
+def subs_login():
+    u, p = subs_login_cfg()
+    if not u or not p or (SUBS["token"] and time.time() - SUBS["token_t"] < 12 * 3600): return
+    try:
+        j = subs_http("POST", SUBS["api"] + "/login", {"username": u, "password": p})
+        SUBS["token"] = j.get("token"); SUBS["token_t"] = time.time()
+        if j.get("base_url"): SUBS["base"] = "https://" + j["base_url"].replace("https://", "").rstrip("/") + "/api/v1"
+    except Exception as e: SUBS["last_error"] = "login " + err(e)
+def subs_params(q):
+    langs = ",".join(sorted(set(x.strip().lower() for x in (q.get("lang") or "en").split(",") if re.match(r"^[a-z]{2}(-[a-z]{2})?$", x.strip().lower()))) or "en")
+    p = {"languages": langs}
+    def num(v): v = re.sub(r"\D", "", str(v or "")); return str(int(v)) if v else ""
+    imdb, tmdb, pimdb, ptmdb = num(q.get("imdb")), num(q.get("tmdb")), num(q.get("parent_imdb")), num(q.get("parent_tmdb"))
+    season, ep = num(q.get("season")), num(q.get("episode"))
+    if season and ep:
+        p["type"] = "episode"; p["season_number"] = season; p["episode_number"] = ep
+        if pimdb or imdb: p["parent_imdb_id"] = pimdb or imdb
+        elif ptmdb or tmdb: p["parent_tmdb_id"] = ptmdb or tmdb
+        elif q.get("q"): p["query"] = q["q"].lower()[:100]
+    else:
+        if imdb: p["imdb_id"] = imdb
+        elif tmdb: p["tmdb_id"] = tmdb
+        elif q.get("q"):
+            p["query"] = q["q"].lower()[:100]
+            if num(q.get("year")): p["year"] = num(q.get("year"))
+        if q.get("type") in ("movie", "episode") and "query" in p: p["type"] = q["type"]
+    if not any(k in p for k in ("imdb_id", "tmdb_id", "parent_imdb_id", "parent_tmdb_id", "query")): return None
+    return p
+def subs_search(q):
+    p = subs_params(q)
+    if p is None: return []
+    key = urllib.parse.urlencode(sorted(p.items()))
+    hit = SUBS["mem"].get(key)
+    if hit and time.time() - hit[0] < 6 * 3600: return hit[1]
+    cf = os.path.join(SUBS["dir"], "q-" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+    try:
+        if time.time() - os.path.getmtime(cf) < 3 * 86400:
+            with open(cf) as f: out = json.load(f)
+            SUBS["mem"][key] = (time.time(), out); return out
+    except Exception: pass
+    j = subs_http("GET", SUBS["api"] + "/subtitles?" + key); SUBS["searches"] += 1
+    out = []
+    for d in j.get("data") or []:
+        a = d.get("attributes") or {}; files = a.get("files") or []
+        if not files: continue
+        out.append({"file_id": files[0].get("file_id"), "lang": a.get("language") or "", "release": (a.get("release") or "")[:120], "downloads": a.get("download_count") or 0,
+                    "hi": bool(a.get("hearing_impaired")), "trusted": bool(a.get("from_trusted")), "ai": bool(a.get("ai_translated") or a.get("machine_translated")), "fps": a.get("fps") or 0})
+    try:
+        os.makedirs(SUBS["dir"], exist_ok=True)
+        with open(cf, "w") as f: json.dump(out, f)
+    except Exception: pass
+    SUBS["mem"][key] = (time.time(), out); 
+    if len(SUBS["mem"]) > 300: SUBS["mem"].clear()
+    return out
+def subs_rank(cands, q):
+    langs = [x.strip().lower() for x in (q.get("lang") or "en").split(",") if x.strip()]
+    want_hi = str(q.get("hi") or "0") == "1"
+    def score(c):
+        l = (c.get("lang") or "").lower(); li = langs.index(l) if l in langs else (langs.index(l[:2]) if l[:2] in langs else 99)
+        return (li, 1 if c.get("ai") else 0, 0 if c.get("hi") == want_hi else 1, 0 if c.get("trusted") else 1, -int(c.get("downloads") or 0))
+    return sorted([c for c in cands if c.get("file_id")], key=score)
+def subs_get(fid):
+    fid = int(fid); os.makedirs(SUBS["dir"], exist_ok=True); p = os.path.join(SUBS["dir"], "%d.srt" % fid)
+    if os.path.exists(p) and os.path.getsize(p) > 20:
+        SUBS["hits"] += 1
+        with open(p, "rb") as f: return f.read()
+    subs_login()
+    api = SUBS["base"] or SUBS["api"]
+    j = subs_http("POST", api + "/download", {"file_id": fid, "sub_format": "srt"})
+    SUBS["remaining"] = j.get("remaining"); SUBS["reset"] = j.get("reset_time_utc") or j.get("reset_time")
+    link = j.get("link")
+    if not link: raise IOError("no link: " + str(j.get("message") or "")[:120])
+    b = subs_http("GET", link, auth=False, raw=True); SUBS["downloads"] += 1
+    if not b or b"-->" not in b[:20000]: raise IOError("not a subtitle file")
+    try: b = b.decode("utf-8").encode("utf-8")
+    except UnicodeDecodeError: b = b.decode("cp1252", "replace").encode("utf-8")
+    tmp = p + ".tmp"
+    with open(tmp, "wb") as f: f.write(b)
+    os.replace(tmp, p)
+    return b
+def subs_best(q):
+    cands = subs_rank(subs_search(q), q)
+    langs = [x.strip().lower() for x in (q.get("lang") or "en").split(",") if x.strip()]
+    for c in cands[:3]:
+        if (c.get("lang") or "").lower()[:2] not in [l[:2] for l in langs]: break
+        try: return c, subs_get(c["file_id"])
+        except Exception as e:
+            SUBS["last_error"] = "download " + err(e)
+            if "406" in str(e) or "quota" in str(e).lower(): break
+    return None, None
+def subs_nas(q):
+    f = q.get("f") or ""; langs = [x.strip().lower() for x in (q.get("lang") or "en").split(",") if x.strip()]
+    for a, b in subs_media_map():
+        if f.startswith(a + "/"):
+            local = os.path.normpath(b + f[len(a):])
+            if not local.startswith(b + "/"): return None, None
+            stem = os.path.splitext(local)[0]
+            for l in langs + [""]:
+                for ext in (".srt", ".vtt"):
+                    c = stem + ("." + l if l else "") + ext
+                    if os.path.isfile(c):
+                        with open(c, "rb") as fh: data = fh.read(4 * 1048576)
+                        try: data.decode("utf-8")
+                        except UnicodeDecodeError: data = data.decode("cp1252", "replace").encode("utf-8")
+                        return (l or langs[0]), data
+    return None, None
+def subs_status():
+    return {"enabled": bool(subs_key()), "media": bool(subs_media_map()), "login": bool(subs_login_cfg()[0]), "remaining": SUBS["remaining"], "reset": SUBS["reset"],
+            "searches": SUBS["searches"], "downloads": SUBS["downloads"], "cache_hits": SUBS["hits"], "last_error": SUBS["last_error"][:160],
+            "cached": len([n for n in (os.listdir(SUBS["dir"]) if os.path.isdir(SUBS["dir"]) else []) if n.endswith(".srt")])}
+def text_reply(w, code, body, extra=""):
+    txt = {200: "OK", 404: "Not Found", 503: "Service Unavailable", 400: "Bad Request", 502: "Bad Gateway"}.get(code, "OK")
+    h = "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\n%sAccess-Control-Expose-Headers: X-Sub-Lang, X-Sub-Release, X-Sub-File\r\n%sCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (code, txt, CORS, extra, len(body))
+    w.write(h.encode("latin-1", "replace") + body)
+async def serve_subs(path, target, w):
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(target).query))
+    loop = asyncio.get_event_loop()
+    try:
+        if path == "/subs/status": return reply(w, 200, subs_status())
+        if path == "/subs/nas":
+            lang, data = await loop.run_in_executor(None, subs_nas, q)
+            return text_reply(w, 200, data, "X-Sub-Lang: %s\r\n" % lang) if data else text_reply(w, 404, b"")
+        if not subs_key(): return text_reply(w, 503, b"subtitle downloads are not set up (no API key)")
+        if path == "/subs/find":
+            c = await loop.run_in_executor(None, lambda: subs_rank(subs_search(q), q)); return reply(w, 200, {"ok": True, "items": c[:30]})
+        if path == "/subs/srt":
+            if not re.match(r"^\d+$", q.get("file_id", "")): return text_reply(w, 400, b"")
+            b = await loop.run_in_executor(None, subs_get, q["file_id"]); return text_reply(w, 200, b, "X-Sub-File: %s\r\n" % q["file_id"])
+        if path == "/subs/best":
+            c, b = await loop.run_in_executor(None, subs_best, q)
+            if not b: return text_reply(w, 404, b"")
+            rel = re.sub(r"[^\x20-\x7e]", "", c.get("release") or "")[:100]
+            return text_reply(w, 200, b, "X-Sub-Lang: %s\r\nX-Sub-Release: %s\r\nX-Sub-File: %s\r\n" % (re.sub(r"[^a-zA-Z-]", "", c.get("lang") or ""), rel, c.get("file_id")))
+        return text_reply(w, 404, b"")
+    except Exception as e:
+        SUBS["last_error"] = err(e); log("subs:", err(e))
+        return text_reply(w, 502, b"")
+
 # ---------------------------------------------------------------- HTTP front
 async def handle(r, w):
     tune(w)
@@ -612,6 +801,9 @@ async def handle(r, w):
                 if "stall" in body or "error" in body: log("tv-diag:", body[:200])
                 return reply(w, 200, {"ok": True})
             return reply(w, 200, {"ok": True, "events": DIAG[-300:]})
+        if path.startswith("/subs/"):
+            if meth == "OPTIONS": w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
+            await serve_subs(path, target, w); return
         if path.startswith("/backup/") or path == "/backup":
             await serve_backup(meth, target, headers, r, w); return
         if meth == "OPTIONS":
@@ -635,6 +827,8 @@ def status():
         BKC["v"] = {"version": "4.12", "copies": len(bk_files()), "latest_ts": lm.get("ts"), "latest_profiles": lm.get("profiles"), "latest_default": lm.get("default")}; BKC["t"] = now()
     s["backup"] = BKC["v"]
     s["version"] = VERSION; s["rss_mb"] = rss_mb()
+    try: s["subs"] = {"enabled": bool(subs_key()), "downloads": SUBS["downloads"], "remaining": SUBS["remaining"]}
+    except Exception: pass
     if L: s["live"] = {"stream": redact(L.key), "mode": L.mode, "clients": L.clients, "cushion_s": round(L.behind(), 1), "ring_s": round(L.ring.secs(), 1), "kbps": int(L.ring.rate * 8 / 1000), "drops": L.drops, "reconnects": L.reconnects, "since_data_s": round(now() - L.ring.last_data, 1), "send_mbps": round(L.send_rate * 8 / 1e6, 2)}
     t = now(); win = [x for x in LAG["win"] if t - x[0] < 60]; s["loop_lag"] = {"max60_ms": int(max([x[1] for x in win] or [0]) * 1000), "over250ms_60s": sum(1 for x in win if x[1] > 0.25)}
     if V:

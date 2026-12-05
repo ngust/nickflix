@@ -52,3 +52,25 @@ Stored in `NF_BACKUP_DIR` (default `backups/profiles/` next to `nfproxy.py`): `l
 `*/5 * * * * /share/<share>/nfproxy/keepalive.sh >/dev/null 2>&1 # nfproxy-keepalive`
 (admin: add to `/etc/config/crontab`, then `crontab /etc/config/crontab && /etc/init.d/crond.sh restart`).
 Undo: delete that line. `nfproxy.sh start|stop|status|restart|health`.
+
+## Subtitles (4.19)
+
+The proxy can fetch subtitles from the OpenSubtitles.com REST API v1 and cache them on the NAS, so the API key never
+reaches the TV or git.
+
+- Key: first line of `private/opensubtitles.key` next to `nfproxy.py` (create the folder, `chmod 700`, the file `chmod 600`),
+  or `NF_OS_KEY` in `nfproxy.env`. Without a key `/subs/status` reports `"enabled": false` and the app quietly uses only
+  subtitles inside the video. Restart is not needed (the key is read on each request).
+- Optional login for a bigger daily download quota (anonymous key-only downloads are limited to about 5 a day):
+  `private/opensubtitles.env` with `OS_USER=...` and `OS_PASS=...` (or `NF_OS_USER` / `NF_OS_PASS`).
+- Cache: `subs-cache/` (`NF_SUBS_DIR`): `<file_id>.srt` downloaded once, searches cached 3 days.
+- Sidecar `.srt` for NAS media: `NF_MEDIA_MAP="/mnt/array1=/share/Media"` maps the paths the TV sees to folders the proxy
+  can read; `/subs/nas` then serves `<name>.<lang>.srt` or `<name>.srt`.
+
+| Endpoint | |
+|---|---|
+| `GET /subs/status` | enabled, media map, downloads left today, cache stats |
+| `GET /subs/best?imdb=&tmdb=&q=&year=&season=&episode=&parent_imdb=&parent_tmdb=&lang=en,fr&hi=0` | best SRT (headers `X-Sub-Lang`, `X-Sub-Release`, `X-Sub-File`); 404 none, 503 no key |
+| `GET /subs/find?...` | ranked candidates (JSON) |
+| `GET /subs/srt?file_id=N` | one subtitle file |
+| `GET /subs/nas?f=<path>&lang=en` | sidecar file |

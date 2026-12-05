@@ -1,0 +1,21 @@
+/* NickFlix 4.19 subtitles */
+#nf-subs{position:fixed;left:0;right:0;z-index:99980;text-align:center;display:none;pointer-events:none}
+#nf-subs.sb-bottom{bottom:70px}#nf-subs.sb-raised{bottom:190px}#nf-subs.sb-top{top:70px}
+.sb-wrap .sb-line{display:inline-block;max-width:1500px;border-radius:.18em;white-space:normal;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+#nf-scrub .sb-cc{position:absolute;right:90px;bottom:160px;display:none;align-items:center;gap:16px;padding:10px 22px 10px 12px;border-radius:14px;background:rgba(20,20,20,.85);border:4px solid rgba(255,255,255,.18);font:700 30px/1 sans-serif;color:#fff}
+#nf-scrub .sb-cc .sb-cci{display:inline-block;padding:6px 10px;border:3px solid #fff;border-radius:8px;font:900 24px/1 sans-serif}
+#nf-scrub .sb-cc.on .sb-cci{background:#fff;color:#000}
+#nf-scrub .sb-cc .sb-ccs{font:500 22px/1 sans-serif;color:#ffcf3a;white-space:pre}
+#nf-scrub .sb-cc.f{border-color:#FFD400;background:#2a2a34;transform:scale(1.06)}
+.sb-styles{display:flex;gap:14px;flex-wrap:nowrap;width:2400px;transition:transform .2s}
+.sb-sty{width:270px;height:178px;box-sizing:border-box;border-radius:16px;background:linear-gradient(135deg,#2d3a4a,#151b24);border:5px solid transparent;padding:12px;text-align:center;position:relative}
+.sb-sty.on{border-color:#e50914}.sb-sty.f{border-color:#FFD400;transform:scale(1.04)}
+.sb-sty .sb-sw{height:72px;display:flex;align-items:center;justify-content:center}
+.sb-sty .sb-stn{font:700 24px/1.2 sans-serif;color:#fff;margin-top:8px}.sb-sty .sb-std{font:400 18px/1.2 sans-serif;color:#aab}
+.sb-tline{display:flex;align-items:center;gap:14px}.sb-tval{font:700 30px/1 sans-serif;color:#fff;margin-left:20px}
+.sb-pv{position:absolute;left:50px;right:70px;bottom:18px;height:230px;border-radius:18px;overflow:hidden;display:none;z-index:5;border:3px solid rgba(255,255,255,.15);box-shadow:0 -20px 40px rgba(0,0,0,.6)}
+.sb-pvbg{position:absolute;inset:0;background:radial-gradient(ellipse at 30% 30%,#5b7da3 0,#2b3d55 35%,#0e141d 75%),#111}
+.sb-pv .sb-pvw{position:absolute;left:0;right:0;text-align:center}
+.sb-pv .sb-pvw.sb-bottom{bottom:22px}.sb-pv .sb-pvw.sb-raised{bottom:70px}.sb-pv .sb-pvw.sb-top{top:22px}
+.sb-pvl{position:absolute;left:16px;top:12px;font:700 18px/1 sans-serif;color:rgba(255,255,255,.6);letter-spacing:2px;text-transform:uppercase}
+#nf-subs.sb-lift{bottom:400px;top:auto}

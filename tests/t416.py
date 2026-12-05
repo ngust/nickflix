@@ -54,7 +54,7 @@ if '--fixtures' in sys.argv:
 src = open(os.path.join(HERE, 't414.py'), encoding='utf-8').read()
 FAKE = src.split("FAKE = r'''")[1].split("'''")[0]
 from playwright.sync_api import sync_playwright
-R = {}; ok = True
+R = {}; ok = True; TH_ROWS = 8   # 4.19: 8 theme rows a day (4.16: 6)
 def chk(name, cond, info=None):
     global ok; R[name] = bool(cond) if info is None else [bool(cond), info]; ok = ok and bool(cond)
 def wl(k, n, c, fr, mins, days):
@@ -130,7 +130,7 @@ with sync_playwright() as p:
     th = ev('()=>V.rows.filter(r=>r.spec.theme).map(r=>[r.spec.title,r.spec.theme,(r.items||[]).length])'); R['nick_movie_themes'] = th
     nl = ev('async()=>{var o=[];for(const r of V.rows.filter(r=>r.spec.theme)){var l=await r.spec.load();o.push([r.spec.title,l.length])}return o}')
     R['nick_movie_theme_counts'] = nl
-    chk('themes_6_min8', len(th) == 6 and all(n == 0 or n >= 8 for _, n in nl) and sum(1 for _, n in nl if n >= 8) >= 3, nl)
+    chk('themes_6_min8', len(th) == TH_ROWS and all(n == 0 or n >= 8 for _, n in nl) and sum(1 for _, n in nl if n >= 8) >= 3, nl)
     chk('vibes_exist', ev('()=>["gritty","survive","rebels","britmyst","comfort","underdog","bigmach","darkfun","period","ukspyv","brcom"].every(id=>TH_BY[id]&&TH_BY[id].vibe)'))
     rot = ev('''()=>{var real=Date.now,out=[];for(var d=0;d<=4;d++){Date.now=function(){return real()+d*86400000;};delete PD.dp;out.push(thDaily("movies").map(t=>t.id).join(","));}Date.now=real;delete PD.dp;return out}''')
     chk('vibes_rotate', len(set(rot)) >= 4, rot)
@@ -174,7 +174,7 @@ with sync_playwright() as p:
     chk('celia_british_first', avg(crank) < avg(nrank) and nrank[:6] != crank[:6], [avg(nrank), avg(crank)])
     cth = ev('async()=>{var o=[];for(const r of V.rows.filter(r=>r.spec.theme)){var l=await r.spec.load();o.push([r.spec.title,l.length])}return o}')
     R['celia_series_themes'] = cth
-    chk('celia_rows', len(cth) == 6 and sum(1 for _, n in cth if n >= 8) >= 3, cth)
+    chk('celia_rows', len(cth) == TH_ROWS and sum(1 for _, n in cth if n >= 8) >= 3, cth)
     i = ev('()=>V.rows.findIndex(r=>r.spec.theme)'); ev('(i)=>{V.zone="rows";V.r=Math.max(0,i);applyFocus()}', i); time.sleep(2.5)
     pg.screenshot(path=SHOTS + '/v416_vibes_celia.png')
     R['errors'] = errs; chk('no_page_errors', not errs)
