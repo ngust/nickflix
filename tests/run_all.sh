@@ -23,6 +23,7 @@ if [ -f "$ROOT/tests/t416.py" ]; then python3 "$ROOT/tests/t416.py" --fixtures /
 startmock "$OUT/dist412/app"
 if [ -f "$ROOT/tests/t4161.py" ]; then run t4161; fi
 if [ -f "$ROOT/tests/t417.py" ]; then [ -d /tmp/nf_fx414 ] || python3 "$ROOT/tests/t414.py" --fixtures /tmp/nf_fx414 --app "$OUT/dist/app" >/dev/null; startmock "$OUT/dist/app" "/tmp/nf_fx414"; run t417; run t418; fi
-if [ -f "$ROOT/tests/t419.py" ]; then cfg419="$OUT/config419.js"; sed 's#extraOrigins: \[\]#extraOrigins: [], proxyUrls: ["http://127.0.0.1:9932"]#' "$ROOT/tests/config.test.js" > "$cfg419"; python3 "$ROOT/tools/build.py" --config "$cfg419" --out "$OUT/dist419" >/dev/null; pkill -f "proxy/nfproxy.py" 2>/dev/null; startmock "$OUT/dist419/app" "/tmp/nf_fx414"; run t419; fi
+if [ -f "$ROOT/tests/t419.py" ]; then cfg419="$OUT/config419.js"; sed 's#extraOrigins: \[\]#extraOrigins: [], proxyUrls: ["http://127.0.0.1:9932"]#' "$ROOT/tests/config.test.js" > "$cfg419"; python3 "$ROOT/tools/build.py" --config "$cfg419" --out "$OUT/dist419" >/dev/null; pkill -f "proxy/nfproxy.py" 2>/dev/null; startmock "$OUT/dist419/app" "/tmp/nf_fx414"; run t419; run t4191; fi
+if [ -f "$ROOT/tests/t420.py" ]; then startmock "$OUT/dist/app" "/tmp/nf_fx414"; run t420; fi
 stopmock
 printf '%s\n' "${res[@]}" | tee "$OUT/summary.txt"

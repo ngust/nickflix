@@ -750,3 +750,9 @@ body.s-typing #search-q{visibility:hidden}
 .lvp-logo .art>div,.lvp-logo .art span{font-size:15px!important;line-height:1.1!important}
 .lvp-hint{white-space:pre}
 #search-status{white-space:pre-line}
+
+/* ---------- 4.20 Re-curate button ---------- */
+.mode.recur{margin-left:10px;background:linear-gradient(135deg,#1e90ff,#6a4cff);color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.4)}
+.mode.recur.f{border-color:#FFD400;transform:scale(1.06)}
+.mode.surprise,.mode.recur{white-space:nowrap}
+#modebar .mode-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

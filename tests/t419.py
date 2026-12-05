@@ -138,10 +138,12 @@ with sync_playwright() as p:
         t0 = int(time.time() * 1000) + dd * DAY
         boot(pg, {'list': [{'id': 'p1', 'name': 'Nick', 'av': 0}, {'id': 'p2', 'name': 'Linda', 'av': 3}], 'last': 'p1', 'seq': 2}, t0)
         if dd:   # carry the theme history from the previous simulated day(s)
-            for pid in ('p1', 'p2'): ev('(a)=>localStorage.setItem("nf_cu_"+a[0], a[1])', [pid, res[(dd - 1, pid)]['hist']])
+            for pid in ('p1', 'p2'):
+                ev('(a)=>localStorage.setItem("nf_cu_"+a[0], a[1])', [pid, res[(dd - 1, pid)]['hist']])
+                if res[(dd - 1, pid)].get('hist3'): ev('(a)=>localStorage.setItem("nf_cu3_"+a[0], a[1])', [pid, res[(dd - 1, pid)]['hist3']])
         for pid in ('p1', 'p2'):
             r = ev('''(pid)=>{loadProfile(pid); var m=thDaily("movies").map(t=>t.id+(cuIsDisc("movies",t.id)?"*":"")), s=thDaily("series").map(t=>t.id+(cuIsDisc("series",t.id)?"*":""));
-                       return {m:m,s:s,today:dpToday(),hist:localStorage.getItem("nf_cu_"+pid)}}''', pid)
+                       return {m:m,s:s,today:dpToday(),hist:localStorage.getItem("nf_cu_"+pid),hist3:localStorage.getItem("nf_cu3_"+pid)}}''', pid)
             res[(dd, pid)] = r; print('DAY', dd, pid, r['today'], 'movies:', ' '.join(r['m']), '| shows:', ' '.join(r['s']))
         if dd < 2:
             for pid, nm in (('p1', 'Nick'), ('p2', 'Linda')):

@@ -188,7 +188,7 @@ function lgShow() {
   var rows = $("rows"); if (rows) rows.style.display = "none";
   if (!LG.groups.length || !LG.built) { lgBuildGroups(); LG.built = true; }
   if (!CH.all) ensureIndex().then(function () { if (lgShown()) { lgBuildGroups(); lgSelectGroup(LG.gi); lgHint(); } }, function () {});
-  if (!LG.moved && !LG.rows.length) { var d0 = LG.groups.findIndex(function (g) { return g.id === "recent"; }); if (d0 < 0) d0 = LG.groups.findIndex(function (g) { return g.id === "fav"; }); LG.gi = d0 < 0 ? 0 : d0; }
+  if (!LG.moved && !LG.rows.length) { var d0 = LG.groups.findIndex(function (g) { return g.id === "up420"; }); if (d0 < 0) d0 = LG.groups.findIndex(function (g) { return g.id === "recent"; }); if (d0 < 0) d0 = LG.groups.findIndex(function (g) { return g.id === "fav"; }); LG.gi = d0 < 0 ? 0 : d0; }
   if (LG.gid !== (LG.groups[LG.gi] || {}).id || !LG.rows.length) lgSelectGroup(LG.gi); else lgDraw();
   LG.sel0 = LG.seq;
 }

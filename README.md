@@ -48,8 +48,8 @@ NAS media). Using this app with an unauthorized service is not allowed.
 ## Features
 
 - Profiles, avatars, My List, Continue Watching, and per-profile filters and taste
-- Live TV guide (categories, channel list, now/next/later preview) and a simple in-player channel list
-- Movies and Shows with curated rows, collections, quality filters, daily picks, and 52 themes that rotate daily per profile
+- Live TV guide (Upcoming events for the next 7 days first, then categories, channel list, now/next/later preview) and a simple in-player channel list
+- Movies and Shows with curated rows, collections, quality filters, daily picks, and 300 themes that rotate daily per profile
 - Subtitles: tracks inside the video (and live captions), sidecar `.srt` files, and optional OpenSubtitles.com downloads through the home proxy; CC button on the pause bar, 8 text styles with a live preview
 - Sports (NHL + live events), News, and a NAS "My Media" library
 - Netflix-style pause bar (time left and end time) and hold-to-seek that speeds up the longer you hold
@@ -58,7 +58,7 @@ NAS media). Using this app with an unauthorized service is not allowed.
 - Several shuffled intro styles, plus an optional mini intro before a title
 - Profile backup to the TV and, if you run the proxy, to the NAS
 
-See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.19.0).
+See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.20.0).
 
 ## Requirements
 
@@ -147,6 +147,9 @@ tests/run_all.sh /tmp/nf_runall  # everything (builds, starts the mock + nfproxy
 | `js/curated.js` | Curated rows (trending, new, top rated, for you) |
 | `js/live.js`, `js/tvx.js`, `js/tvc.js` | TV hub, country pages, EPG, channel picker |
 | `js/livetv418.js` | 4.18 Live TV guide (categories, channels, preview) and player list |
+| `js/events420.js` | 4.20 Live TV "Upcoming" section: 7 days of sports, awards and news events from free public schedules + the guide, details pane, tune |
+| `js/rank420.js` | 4.20 per-profile ranking of Movies / Shows rows and the Re-curate button |
+| `js/curate300.js`, `js/themes300_data.js` | 4.19.1+ 300 curation themes (strict matcher, outliers, daily rotation) |
 | `js/fav.js`, `js/coll.js` | Favourite categories and curated collections |
 | `js/app.js` | Views, rows, focus/navigation, details page, base player |
 | `js/sportslive.js` | Live now / Coming up sports rows (NHL + ESPN) |

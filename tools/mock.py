@@ -48,8 +48,8 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(s):
         u = urllib.parse.urlparse(s.path)
         if u.path.startswith('/px/'):   # NHL / ESPN passthrough (public APIs)
-            nhl = u.path.startswith('/px/nhl')
-            url = ('https://api-web.nhle.com/v1' if nhl else 'https://site.api.espn.com/apis/site/v2/sports') + u.path[len('/px/nhl' if nhl else '/px/espn'):] + ('?' + u.query if u.query else '')
+            nhl = u.path.startswith('/px/nhl'); tsdb = u.path.startswith('/px/tsdb')
+            url = ('https://api-web.nhle.com/v1' if nhl else 'https://www.thesportsdb.com/api/v1/json/123' if tsdb else 'https://site.api.espn.com/apis/site/v2/sports') + u.path[len('/px/nhl' if nhl else '/px/tsdb' if tsdb else '/px/espn'):] + ('?' + u.query if u.query else '')
             if url not in PX:
                 try: PX[url] = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=20).read()
                 except Exception: PX[url] = b'{}'
@@ -64,8 +64,17 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return s.js([{'name': 'US: Channel %d-%d' % (c, i), 'stream_id': c * 1000 + i, 'stream_icon': '', 'category_id': str(c)} for c in range(1, 9) for i in range(12)])
             if a == 'get_live_streams' and q.get('category_id') in BYC: d = BYC[q['category_id']]
             elif a == 'get_short_epg':
-                t0 = (NOW // 1800) * 1800; sid = q.get('stream_id', '0')
-                d = {'epg_listings': [{'title': base64.b64encode(('Programme %s-%d' % (sid[-3:], k)).encode()).decode(), 'start_timestamp': str(t0 + k * 1800), 'stop_timestamp': str(t0 + (k + 1) * 1800)} for k in range(3)]}
+                t0 = (NOW // 1800) * 1800; sid = q.get('stream_id', '0'); lim = int(q.get('limit', '3') or 3)
+                if lim >= 12:   # 4.20 guide scan: a long listing; a few channels carry an awards show / news special
+                    def ent(k):
+                        t = 'Programme %s-%d' % (sid[-3:], k); ds = ''
+                        if int(sid) % 5 == 0 and k == 6: t = 'The Grammy Awards 2027 Nominations Live'; ds = 'Live from Los Angeles: the nominees for music biggest night are announced.'
+                        if int(sid) % 7 == 0 and k == 9: t = 'Election Night Special Report'; ds = 'Results and analysis as the polls close.'
+                        if int(sid) % 5 == 0 and k == 3: t = 'Oscars Red Carpet Replay'
+                        return {'title': base64.b64encode(t.encode()).decode(), 'description': base64.b64encode(ds.encode()).decode(), 'start_timestamp': str(t0 + k * 1800), 'stop_timestamp': str(t0 + (k + 1) * 1800)}
+                    d = {'epg_listings': [ent(k) for k in range(30)]}
+                else:
+                    d = {'epg_listings': [{'title': base64.b64encode(('Programme %s-%d' % (sid[-3:], k)).encode()).decode(), 'start_timestamp': str(t0 + k * 1800), 'stop_timestamp': str(t0 + (k + 1) * 1800)} for k in range(3)]}
             elif a == 'get_live_streams': d = [{'name': 'US: Channel %d-%d' % (cid, i), 'stream_id': cid * 1000 + i, 'stream_icon': '' if i % 3 else 'http://localhost:8099/img/icon.png', 'category_id': str(cid)} for i in range(n)]
             elif a == 'get_vod_streams' and q.get('category_id') in VB: d = VB[q['category_id']]
             elif a == 'get_series' and q.get('category_id') in SB: d = SB[q['category_id']]
@@ -84,7 +93,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if u.path.startswith('/nas/disk/') or u.path.startswith('/movie/') or u.path.startswith('/series/'):
             return s.send_file(TEST_MP4)
         if u.path.startswith('/js/') and u.path.endswith('.js'):   # route sports APIs through the local proxy
-            body = open(APP + u.path, 'rb').read().replace(b'https://api-web.nhle.com/v1', b'http://localhost:8099/px/nhl').replace(b'https://site.api.espn.com/apis/site/v2/sports', b'http://localhost:8099/px/espn')
+            body = open(APP + u.path, 'rb').read().replace(b'https://api-web.nhle.com/v1', b'http://localhost:8099/px/nhl').replace(b'https://site.api.espn.com/apis/site/v2/sports', b'http://localhost:8099/px/espn').replace(b'https://www.thesportsdb.com/api/v1/json/123', b'http://localhost:8099/px/tsdb')
             s.send_response(200); s.send_header('Content-Type', 'application/javascript'); s.end_headers(); s.wfile.write(body); return
         return super().do_GET()
 if __name__ == '__main__':

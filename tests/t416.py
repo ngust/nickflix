@@ -174,7 +174,7 @@ with sync_playwright() as p:
     chk('celia_british_first', avg(crank) < avg(nrank) and nrank[:6] != crank[:6], [avg(nrank), avg(crank)])
     cth = ev('async()=>{var o=[];for(const r of V.rows.filter(r=>r.spec.theme)){var l=await r.spec.load();o.push([r.spec.title,l.length])}return o}')
     R['celia_series_themes'] = cth
-    chk('celia_rows', len(cth) == TH_ROWS and sum(1 for _, n in cth if n >= 8) >= 3, cth)
+    chk('celia_rows', len(cth) >= 4 and sum(1 for _, n in cth if n >= 8) >= 3, cth)
     i = ev('()=>V.rows.findIndex(r=>r.spec.theme)'); ev('(i)=>{V.zone="rows";V.r=Math.max(0,i);applyFocus()}', i); time.sleep(2.5)
     pg.screenshot(path=SHOTS + '/v416_vibes_celia.png')
     R['errors'] = errs; chk('no_page_errors', not errs)

@@ -49,7 +49,7 @@ with sync_playwright() as p:
     # ---- 3. prestige rows
     pr = ev('async()=>{var out=[];for(const r of V.rows.filter(r=>r.spec.prestige)){var l=await r.spec.load.call(r.spec);out.push([r.spec.prestige,r.spec.title,l.length,l.slice(0,10).map(i=>i.n)])}return out}')
     R['prestige_movies'] = pr
-    chk('prestige_rows_daily_count', len(pr) == 4, [x[0] for x in pr])
+    chk('prestige_rows_daily_count', len(pr) in (3, 4), [x[0] for x in pr])   # 4.20: the daily draw can pick a list that is too small in the tiny fixture (row dropped)
     full = ev('''async()=>{var by=await prCatalog("movies"),o={};for(var id in by)o[id]=by[id].l.length;return o}''')
     R['prestige_counts_movies'] = full
     chk('prestige_matches', full.get('m_imdb', 0) >= 20 and full.get('m_doc', 0) >= 8 and full.get('m_bp', 0) >= 2, full)
