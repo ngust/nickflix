@@ -12,11 +12,21 @@
 "use strict";
 var N3_VER = 1, N3_DAYS = 30;
 var N3_OL_RE = /TURKISH|TABII|NETFLIX ASIA|\bASIA\b|DRAMABITE|NORDIC|DANSKE|NORDKA|SUOMALAINEN/;
-function n3Norm(s) { return String(s || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9\u00c0-\u024f]+/g, "").replace(/^the/, ""); }
+var N3_NC = Object.create(null), N3_NCN = 0;   // 4.20.1: memoised (n3Norm ran millions of times per page build)
+function n3Norm(s) {
+  s = String(s || ""); var c = N3_NC[s]; if (c !== undefined) return c;
+  c = s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9\u00c0-\u024f]+/g, "").replace(/^the/, "");
+  if (N3_NCN++ > 150000) { N3_NC = Object.create(null); N3_NCN = 0; }
+  return (N3_NC[s] = c);
+}
 function n3Allow(list) {
-  var ex = {}, pre = [];
-  (list || []).forEach(function (a) { var star = /\*$/.test(a), k = n3Norm(a.replace(/\*$/, "")); if (!k) return; if (star) pre.push(k); else ex[k] = 1; });
-  return { ex: ex, test: function (n) { var k = n3Norm(n); if (ex[k]) return true; for (var i = 0; i < pre.length; i++) if (k.indexOf(pre[i]) === 0) return true; return false; } };
+  var ex = {}, pre = {}, pre0 = [];   // 4.20.1: prefixes bucketed by their first 3 characters
+  (list || []).forEach(function (a) { var star = /\*$/.test(a), k = n3Norm(a.replace(/\*$/, "")); if (!k) return; if (star) { if (k.length < 3) pre0.push(k); else (pre[k.slice(0, 3)] = pre[k.slice(0, 3)] || []).push(k); } else ex[k] = 1; });
+  return { ex: ex, testK: function (k) {
+    if (ex[k]) return true; var i, b = pre[k.slice(0, 3)];
+    if (b) for (i = 0; i < b.length; i++) if (k.indexOf(b[i]) === 0) return true;
+    for (i = 0; i < pre0.length; i++) if (k.indexOf(pre0[i]) === 0) return true; return false;
+  }, test: function (n) { return this.testK(n3Norm(n)); } };
 }
 var N3_NEVER = /(?!)/;
 var N3_IDS = [];
@@ -45,12 +55,18 @@ function n3Known(it) {
 }
 /* ---------- strict matcher ---------- */
 var _thMatch3 = thMatch;
+var N3_IC = typeof WeakMap === "function" ? new WeakMap() : null;
+function n3Info(it) {   // 4.20.1: per-item facts that do not depend on the theme, computed once
+  var o = N3_IC && N3_IC.get(it); if (o) return o;
+  var c = catById[it.t + ":" + it.c];
+  o = { ma: cuMusicArt(it), n: String(it.n || "").trim(), k: "", gs: itemGenres(it), y: +it.y || 0, r: qRating(it), cup: c ? c.up : "", c: c, text: String(it.genre || "") + " " + String(it.plot || "").slice(0, 500) };
+  o.k = n3Norm(o.n); if (N3_IC) N3_IC.set(it, o); return o;
+}
 function n3Match(t, it) {
-  if (cuMusicArt(it)) return 0;
-  var n = String(it.n || "").trim(), gs = itemGenres(it), y = +it.y || 0, r = qRating(it);
-  var c = catById[it.t + ":" + it.c], cup = c ? c.up : "";
-  var ak = t.allow.test(n);
-  var text = String(it.genre || "") + " " + String(it.plot || "").slice(0, 500);
+  var I = n3Info(it); if (I.ma) return 0;
+  var n = I.n, gs = I.gs, y = I.y, r = I.r, c = I.c, cup = I.cup;
+  var ak = t.allow.testK ? t.allow.testK(I.k) : t.allow.test(n);
+  var text = I.text;
   if (t.x && !ak && t.x.test(n + " " + text)) return 0;
   if (t.sv && !(c && t.sv.test(cup))) return 0;
   if (t.yr && !ak && (!y || y < t.yr[0] || y > t.yr[1])) return 0;
@@ -97,9 +113,8 @@ function n3Items(t, type) {
   var maxOl = t.w ? 8 : 2;
   return Promise.all([settle(loadPool(type, poolFor(type, en)))].concat(src.map(function (c) { return settle(loadCat(c)); }), ol.map(function (c) { return settle(loadCat(c)); }))).then(function (ls) {
     var aff = affinity(), by = {}, c = [], olc = [], nsrc = src.length;
-    ls.forEach(function (l, li) {
-      var isOl = li > nsrc;
-      (l || []).forEach(function (it) {
+    var flat = []; ls.forEach(function (l, li) { (l || []).forEach(function (it) { flat.push(it); flat.push(li > nsrc); }); });
+    var proc = function (it, isOl) {
         if (!itemOK(it) || seen[itemKey(it)] || rtDisliked(it)) return;
         var why = qWhy(it);
         if (isOl || why === "dub") {
@@ -119,8 +134,10 @@ function n3Items(t, type) {
         var r = parseFloat(it.r) || 0; if (r > 10) r /= 10;
         var s = 2 * m + Math.min(4, g / 6) + tasteBoost(it) / 2 + (ratingOK(it) ? (r - 5) / 1.5 : 0) + (it.ic ? 1 : -2) + rnd() * 1.6;
         var o = { it: it, s: s, fav: !!tsIsSeedTitle(it) }; if (by[k]) c[c.indexOf(by[k])] = o; else c.push(o); by[k] = o;
-      });
-    });
+    };
+    var pos = 0;   // 4.20.1: work through the candidates in slices, yielding between them, so remote keys stay responsive
+    function slice() { var end = Math.min(flat.length, pos + 5000); for (; pos < end; pos += 2) proc(flat[pos], flat[pos + 1]); if (pos < flat.length) return new Promise(function (r) { setTimeout(r, 0); }).then(slice); }
+    return Promise.resolve(slice()).then(function () {
     c.sort(function (a, b) { return b.s - a.s; });
     var out = [], favs = 0, keys = {};
     c.forEach(function (o) { if (out.length >= TH_MAX) return; if (o.fav) { if (favs >= 2) return; favs++; } out.push(o.it); keys[normTitle(o.it)] = 1; });
@@ -132,6 +149,7 @@ function n3Items(t, type) {
       ols.forEach(function (o, i) { var pos = Math.min(out.length, 3 + i * Math.max(2, Math.floor(10 / Math.max(1, ols.length)) + 1) + Math.floor(rnd() * 2)); out.splice(pos, 0, o); });
     }
     return out.length >= TH_MIN ? out : [];
+    });
   });
 }
 /* row = 419 history push-out + 416 shape, over the new item builder (new themes) or the 4.19.0 chain (the first 52) */

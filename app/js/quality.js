@@ -320,7 +320,7 @@ tasteBoost = function (it) {
     var sg = (PD && PF ? PF.id : "") + "|" + TSC.n + "|" + Object.keys(rtBox()).length + "|" + (PD.wl ? PD.wl.length : 0);
     if (QVB.m !== sg || Date.now() - QVB.t > 600000) { QVB.m = sg; QVB.t = Date.now(); QVB.c = {}; }
     var vb = QVB.c[k];
-    if (vb === undefined) { var va = qVibeAff(), s = 0; qVibeOf(it).forEach(function (id) { s += va[id] || 0; }); vb = QVB.c[k] = Math.max(-3, Math.min(3, s * 0.8)); }
+    if (vb === undefined) { var va = qVibeAff(), s = 0; for (var vid in va) { if (!va[vid]) continue; var vt = TH_BY[vid]; try { if (vt && thTypeOK(vt, it.t) && thMatch(vt, it) >= 2) s += va[vid]; } catch (e3) {} }   /* 4.20.1: only themes with a learned affinity (was: all 300 themes for every title) */ vb = QVB.c[k] = Math.max(-3, Math.min(3, s * 0.8)); }
     b += vb;
   } catch (e) {}
   return b;

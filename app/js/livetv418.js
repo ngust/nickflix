@@ -11,11 +11,12 @@ var LG_ROWS = 8, LG_GROWS = 10, LG_MAXCATS = 10, LG_PERCAT = 60;
 (function () { try { LG.noop = 1; } catch (e) {} })();
 
 /* ---------- pure helpers (tested) ---------- */
-function lgOrderGroups(tiles) {
-  var first = [], mid = [], last = [];
-  tiles.forEach(function (t) { if (t.id === "fav" || t.id === "recent") first.push(t); else if (t.id === "all") last.push(t); else mid.push(t); });
+function lgOrderGroups(tiles) {   // 4.20.1: (Upcoming is put first by events420.js) Hockey, News, Sports, then everything else in the old order
+  var top = [], first = [], mid = [], last = [], TOP = ["hockey", "news", "sports"];
+  tiles.forEach(function (t) { if (TOP.indexOf(t.id) >= 0) top.push(t); else if (t.id === "fav" || t.id === "recent") first.push(t); else if (t.id === "all") last.push(t); else mid.push(t); });
+  top.sort(function (a, b) { return TOP.indexOf(a.id) - TOP.indexOf(b.id); });
   first.sort(function (a, b) { return (a.id === "recent" ? 0 : 1) - (b.id === "recent" ? 0 : 1); });
-  return first.concat(mid, last);
+  return top.concat(first, mid, last);
 }
 function lgWindow(n, focus, vis, top) {   // keep `focus` inside [top, top+vis)
   if (n <= vis) return 0;

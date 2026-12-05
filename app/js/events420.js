@@ -40,17 +40,18 @@ function ev4Sections(list, now) {   // [{title, tag, items}] : live, major of th
   now = now || Date.now();
   var live = [], major = [], days = {}, order = [];
   list.forEach(function (e) {
-    if (ev4Live(e, now)) { live.push(e); return; }
-    if (e.start < now - 600000) return;
-    if (e.sig >= 80) { major.push(e); return; }
+    var lv = ev4Live(e, now);
+    if (!lv && e.start < now - 600000) return;
+    if (e.sig >= 80) { major.push(e); return; }           // 4.20.1: major events lead the section, live ones first
+    if (lv) { live.push(e); return; }
     var k = dayKey(e.start); if (!days[k]) { days[k] = []; order.push(k); } days[k].push(e);
   });
   live.sort(function (a, b) { return (b.sig - a.sig) || (a.start - b.start); });
-  major.sort(function (a, b) { return a.start - b.start; });
+  major.sort(function (a, b) { var la = ev4Live(a, now) ? 0 : 1, lb = ev4Live(b, now) ? 0 : 1; return (la - lb) || (la === 0 ? (b.sig - a.sig) : 0) || (a.start - b.start); });
   order.sort(function (a, b) { return a - b; });
   var out = [];
-  if (live.length) out.push({ title: "\u25CF Live now", items: live });
   if (major.length) out.push({ title: "\u2605 Major events", items: major });
+  if (live.length) out.push({ title: "\u25CF Live now", items: live });
   order.forEach(function (k) { var l = days[k]; l.sort(function (a, b) { return a.start - b.start; }); out.push({ title: fmtDay(l[0].start), tag: l.length + (l.length === 1 ? " event" : " events"), items: l }); });
   return out;
 }
@@ -235,8 +236,20 @@ lgBuildGroups = function () {
   if (LG.groups.some(function (g) { return g.id === "up420"; })) return;
   var n = EV4.items.length; LG.groups.unshift({ id: "up420", n: "\uD83D\uDCC5 Upcoming", sub: n ? n + " in 7 days" : "next 7 days" });
 };
+/* 4.20.1: the Hockey group lists the hockey games (live first, then soonest) above the hockey channels */
+function ev4HockeyRows(now) {
+  now = now || Date.now();
+  var l = EV4.items.filter(function (e) { return e.ic === "\uD83C\uDFD2" && (ev4Live(e, now) || e.start >= now - 600000); });
+  l.sort(function (a, b) { var la = ev4Live(a, now) ? 0 : 1, lb = ev4Live(b, now) ? 0 : 1; return (la - lb) || (a.start - b.start); });
+  var rows = []; if (l.length) { rows.push({ hdr: true, title: "\uD83C\uDFD2 Hockey games", tag: l.length + (l.length === 1 ? " game" : " games") }); l.forEach(function (e) { rows.push({ ev4: e, ev: true, it: e }); }); }
+  return rows;
+}
 var _lgLoadGroup420 = lgLoadGroup;
 lgLoadGroup = function (g, more) {
+  if (g.id === "hockey" && !more) {
+    ev4Load();
+    return _lgLoadGroup420.apply(this, arguments).then(function (rows) { LG.hkCh = rows; var h = ev4HockeyRows(); if (h.length && rows.length && !rows[0].hdr) h.push({ hdr: true, title: "\uD83D\uDCFA Hockey channels" }); return h.concat(rows); });
+  }
   if (g.id !== "up420") return _lgLoadGroup420.apply(this, arguments);
   ev4Load();                                    // sources arrive one by one: the list fills in as they do (ev4Refresh)
   return Promise.resolve(ev4Rows(EV4.items));
@@ -297,7 +310,7 @@ lgKey = function (k) {
 };
 window.addEventListener("keydown", function (e) {
   try {
-    if (!lgActive() || LG.col !== "c" || LG.gid !== "up420") return;
+    if (!lgActive() || LG.col !== "c" || (LG.gid !== "up420" && LG.gid !== "hockey")) return;
     var n = /^[1-3]$/.test(e.key || "") ? +e.key : (e.keyCode >= 49 && e.keyCode <= 51 ? e.keyCode - 48 : 0); if (!n) return;
     var r = LG.rows[LG.ci]; if (!r || !r.ev4) return; e.preventDefault(); e.stopImmediatePropagation(); ev4Go(r.ev4, n - 1);
   } catch (x) {}
@@ -306,9 +319,11 @@ var EV4_RT = null;
 function ev4Refresh() { clearTimeout(EV4_RT); EV4_RT = setTimeout(ev4Redraw, 250); }
 function ev4Redraw() {
   try {
-    if (!lgShown() || LG.gid !== "up420" || OV.top()) return;
+    if (!lgShown() || (LG.gid !== "up420" && LG.gid !== "hockey") || OV.top()) return;
     var cur = LG.rows[LG.ci] && LG.rows[LG.ci].ev4 && LG.rows[LG.ci].ev4.id;
-    LG.rows = ev4Rows(EV4.items); LG.loading = false;
+    if (LG.gid === "hockey") { if (!LG.hkCh) return; var hh = ev4HockeyRows(); if (hh.length && LG.hkCh.length && !LG.hkCh[0].hdr) hh.push({ hdr: true, title: "\uD83D\uDCFA Hockey channels" }); LG.rows = hh.concat(LG.hkCh); }
+    else LG.rows = ev4Rows(EV4.items);
+    LG.loading = false;
     var ix = -1; if (cur) LG.rows.forEach(function (r, i) { if (r.ev4 && r.ev4.id === cur) ix = i; });
     LG.ci = ix >= 0 ? ix : (lgFirstChan(LG.rows) < 0 ? 0 : lgFirstChan(LG.rows));
     lgDrawChans(); lgPreview(); lgDrawGroups();
@@ -316,7 +331,7 @@ function ev4Redraw() {
 }
 /* countdown badges tick every 30 s while the section is on screen; data refreshes every 10 minutes */
 setInterval(function () {
-  try { if (lgShown() && LG.gid === "up420" && !P.open && !OV.top()) { if (Date.now() - EV4.t > 10 * 60000 && !EV4.run) ev4Load(true); lgDrawChans(); if (V.zone === "lg") lgPreview(); } } catch (e) {}
+  try { if (lgShown() && (LG.gid === "up420" || LG.gid === "hockey") && !P.open && !OV.top()) { if (Date.now() - EV4.t > 10 * 60000 && !EV4.run) ev4Load(true); lgDrawChans(); if (V.zone === "lg") lgPreview(); } } catch (e) {}
 }, 30000);
 /* start fetching as soon as the app is up so the section is full when the TV page opens */
 var _buildView420 = buildView;

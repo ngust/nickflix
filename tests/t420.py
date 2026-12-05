@@ -123,8 +123,8 @@ with sync_playwright() as p:
     chk('E_first_group', ev('()=>LG.groups[0].id') == 'up420' and ev('()=>LG.gid') == 'up420', ev('()=>LG.groups.slice(0,3).map(g=>g.id)'))
     rows = ev('()=>LG.rows.map(r=>r.hdr?{h:r.title}:{t:r.ev4.title,lg:r.ev4.lg,live:ev4Live(r.ev4),sig:r.ev4.sig,s:r.ev4.start,k:r.ev4.k})')
     hd = [r['h'] for r in rows if 'h' in r]
-    chk('E_live_first', hd[0].endswith('Live now') and rows[1].get('live'), hd[:3])
-    chk('E_major_second', len(hd) > 1 and hd[1].endswith('Major events'), hd[:4])
+    chk('E_major_first', hd[0].endswith('Major events'), hd[:3])   # 4.20.1: major events lead (live majors first)
+    chk('E_live_second', len(hd) > 1 and hd[1].endswith('Live now') and rows[[i for i, r in enumerate(rows) if r.get('h') == hd[1]][0] + 1].get('live'), hd[:4])
     evs = [r for r in rows if 't' in r]
     chk('E_many_events', len(evs) >= 12, len(evs))
     days = {datetime.datetime.fromtimestamp(r['s'] / 1000).strftime('%Y%m%d') for r in evs}
@@ -177,9 +177,9 @@ with sync_playwright() as p:
     chk('E_special_ok_tunes', ev('()=>window.__played') is not None)
     ev('()=>{playItem=window.__pi}')
     # pure helpers
-    pure = ev('''()=>{var now=Date.now(),L=[{id:"a",start:now-1000,state:"in",sig:50},{id:"b",start:now+3600000,sig:90,state:"pre"},{id:"c",start:now+5*3600000,sig:40,state:"pre"},{id:"d",start:now+2*3600000,sig:40,state:"pre"},{id:"e",start:now+3*86400000,sig:40,state:"pre"}];
+    pure = ev('''()=>{var now=Date.now(),L=[{id:"a",start:now-1000,state:"in",sig:50},{id:"b",start:now+3600000,sig:90,state:"pre"},{id:"c",start:now+5*3600000,sig:40,state:"pre"},{id:"d",start:now+2*3600000,sig:40,state:"pre"},{id:"e",start:now+3*86400000,sig:40,state:"pre"},{id:"f",start:now-2000,state:"in",sig:95},{id:"g",start:now+1800000,sig:85,state:"pre"}];
         var s=ev4Sections(L,now); return {t:s.map(function(x){return x.title+":"+x.items.map(function(i){return i.id}).join("")}), bd:[ev4Badge(L[0],now),ev4Badge(L[1],now),ev4Badge({start:now+120000,state:"pre"},now)]}}''')
-    chk('E_sections_pure', pure['t'][0].endswith('Live now:a') and pure['t'][1].endswith('Major events:b') and pure['t'][2].endswith(':dc') and pure['bd'][0] == 'LIVE' and pure['bd'][2] == '2 min', pure)
+    chk('E_sections_pure', pure['t'][0].endswith('Major events:fgb') and pure['t'][1].endswith('Live now:a') and pure['t'][2].endswith(':dc') and pure['bd'][0] == 'LIVE' and pure['bd'][2] == '2 min', pure)
     # countdown + refresh keep working (no page errors) and back goes to the top bar
     ev('()=>{ev4Redraw()}'); time.sleep(1)
     chk('Z_no_page_errors', not [e for e in errs if 'sportsdb' not in e], errs[:5])

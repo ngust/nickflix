@@ -101,6 +101,7 @@ curatedRows = function (type) {
 /* ---------- the button ---------- */
 function rcRun(view) {
   if (view !== "movies" && view !== "series") return;
+  if (PD.st.mode[view] === "all" || PD.st.mode[view] === "every") { PD.st.mode[view] = "curated"; savePD(); }   // 4.20.1: Shows was on Categories on the real TV, so there was no button; Re-curate now switches back to Curated
   rcPress(view);
   var idx = -1; if (V.modeEls) V.modeEls.forEach(function (e, i) { if (e._rc) idx = i; });
   buildView(view);
@@ -110,17 +111,19 @@ function rcRun(view) {
 var _renderModebar420 = renderModebar;
 renderModebar = function () {
   _renderModebar420();
-  if ((V.view !== "movies" && V.view !== "series") || PD.st.mode[V.view] === "all") return;
+  if (V.view !== "movies" && V.view !== "series") return;
   var bar = $("modebar"), b = ce("div", "mode recur", "\uD83D\uDD04 Re-curate"), hint = bar.getElementsByClassName("mode-hint")[0], view = V.view;
   b._rc = 1; b._act = function () { rcRun(view); };
   if (hint) bar.insertBefore(b, hint); else bar.appendChild(b);
   V.modeEls = (V.modeEls || []).concat([b]);
-  if (hint) hint.textContent = rcCount(view) ? "Fresh picks #" + rcCount(view) + " \u00B7 press again for more" : "Ranked for you \u00B7 BLUE key = re-curate";
+  var cur = PD.st.mode[view] !== "all" && PD.st.mode[view] !== "every";
+  if (hint && !cur) hint.textContent += "  \u00b7  Re-curate (BLUE) switches to Curated picks";
+  else if (hint) hint.textContent = rcCount(view) ? "Fresh picks #" + rcCount(view) + " \u00B7 press again for more" : "Ranked for you \u00B7 \u25CF BLUE = re-curate";
 };
 window.addEventListener("keydown", function (e) {
   try {
     var c = e.keyCode || e.which; if (c !== 406) return;
-    if ((V.view !== "movies" && V.view !== "series") || P.open || (typeof D !== "undefined" && D.open) || OV.top() || PD.st.mode[V.view] === "all") return;
+    if ((V.view !== "movies" && V.view !== "series") || P.open || (typeof D !== "undefined" && D.open) || OV.top()) return;
     e.preventDefault(); e.stopImmediatePropagation(); rcRun(V.view);
   } catch (er) {}
 }, true);

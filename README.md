@@ -58,7 +58,7 @@ NAS media). Using this app with an unauthorized service is not allowed.
 - Several shuffled intro styles, plus an optional mini intro before a title
 - Profile backup to the TV and, if you run the proxy, to the NAS
 
-See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.20.0).
+See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.20.1).
 
 ## Requirements
 

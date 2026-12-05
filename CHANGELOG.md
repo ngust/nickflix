@@ -2,6 +2,15 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## 4.20.1
+TV app 4.20.1 (December 5). nfproxy unchanged at 4.19.0.
+- **Speed fix.** 4.20.0 was slow to respond because every title on a page was matched against all 300 themes (the "learned vibe" taste boost) and each theme row then scanned its whole candidate pool in one go. Measured off the TV on the real catalogue at 5x CPU slowdown: longest main-thread stall at start 8.4 s -> 1.1 s (4.19.0: 1.7 s), loading Shows 10.7 s -> 1.4 s (4.19.0: 3.0 s), key-press latency on Movies p90 1.2 s -> 0.2 s, worst 2.1 s -> 0.43 s (4.19.0: p90 0.34 s, worst 0.74 s).
+  - The taste boost only checks themes the profile has learned an affinity for; theme names are normalised once (memoised); per-title facts are computed once; allow-list prefixes are bucketed; theme rows work through their candidates in slices and yield between them.
+- **Re-curate on Shows.** The button was hidden whenever Shows was set to Categories (or Everything), which is how it is set on the real TV, so the mock test (default Curated) passed and the TV showed nothing. It is now always on Movies and Shows; pressing it (or the BLUE key) in Categories / Everything switches that page back to Curated and re-curates. New test `tests/t4201.py` runs against a real catalogue cache (`NF_REAL_CACHE`, not committed).
+- **Buttons.** The Curated / Categories / Everything, Surprise me and Re-curate buttons are pill buttons with a subtle idle look, a glow and accent border when focused, consistent size and spacing, and a small blue dot on Re-curate for the BLUE key. CSS only.
+- **Live TV order:** Upcoming (major events first, live majors leading, then other live games, then each day), Hockey, News, Sports (other sports), then everything else in the old order. For every profile. The Hockey group lists the hockey games (live first, then soonest, with the same details pane and one-press tune) above the hockey channels (NHL, AHL, OHL, KHL ...).
+- Tests: `t4201` (real cache), `t418` / `t420` updated for the new group and section order.
+
 ## 4.20.0
 TV app 4.20.0 (December 5). nfproxy unchanged at 4.19.0. This release also carries the 300-theme curation work (planned as 4.19.1, never shipped separately).
 - **Movies and Shows: ranked for you, plus Re-curate.**

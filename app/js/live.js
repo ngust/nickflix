@@ -323,9 +323,11 @@ function parseChanDate(n) {
 }
 
 /* ---------------- hub tiles ---------------- */
+var HK_RE = /\b(NHL|AHL|OHL|WHL|QMJHL|KHL|HOCKEY\w*)\b/;
 var TILE_DEFS = [
   { id: "events", label: "Live Events", img: "events", base: 100 },
-  { id: "sports", label: "Sports", img: "sports", base: 90, f: function (c) { return c.ltype === "Sports" || c.ltype === "PPV & Events"; } },
+  { id: "hockey", label: "Hockey", img: "sports", base: 92, f: function (c) { return HK_RE.test(c.up || c.name || ""); } },   // 4.20.1
+  { id: "sports", label: "Sports", img: "sports", base: 90, f: function (c) { return (c.ltype === "Sports" || c.ltype === "PPV & Events") && !HK_RE.test(c.up || c.name || ""); } },
   { id: "news", label: "News", img: "news", base: 85, f: function (c) { return c.ltype === "News"; } },
   { id: "c:CA", label: "Canadian", img: "canada", base: 60, f: function (c) { return c.code === "CA"; } },
   { id: "c:US", label: "American", img: "usa", base: 58, f: function (c) { return c.code === "US"; } },

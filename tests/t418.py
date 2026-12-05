@@ -25,7 +25,7 @@ with sync_playwright() as p:
     lg = lambda: ev('()=>({shown:lgShown(),zone:V.zone,col:LG.col,gi:LG.gi,ci:LG.ci,g:LG.groups.map(x=>x.n),rows:LG.rows.length,chs:LG.chs.length,load:LG.loading})')
 
     # --- A: pure helpers ---
-    chk('A_order', ev('()=>lgOrderGroups([{id:"news"},{id:"all"},{id:"fav"},{id:"events"},{id:"recent"}]).map(x=>x.id).join()') == 'recent,fav,news,events,all')
+    chk('A_order', ev('()=>lgOrderGroups([{id:"news"},{id:"all"},{id:"fav"},{id:"events"},{id:"recent"}]).map(x=>x.id).join()') == 'news,recent,fav,events,all' and ev('()=>lgOrderGroups([{id:"events"},{id:"sports"},{id:"c:CA"},{id:"news"},{id:"hockey"},{id:"all"}]).map(x=>x.id).join()') == 'hockey,news,sports,events,c:CA,all')
     chk('A_window', ev('()=>[lgWindow(30,0,8,0),lgWindow(30,9,8,0),lgWindow(30,2,8,5),lgWindow(30,29,8,0),lgWindow(5,4,8,0)]') == [0, 2, 2, 22, 0])
     chk('A_nextfocus', ev('()=>{var r=[{hdr:1},{it:1},{it:2},{hdr:1},{it:3}];return [lgNextFocus(r,1,1),lgNextFocus(r,2,1),lgNextFocus(r,4,1),lgNextFocus(r,1,-1),lgFirstChan(r)]}') == [2, 4, -1, -1, 1])
 
@@ -96,7 +96,7 @@ with sync_playwright() as p:
     chk('F_other_tab_hides_guide', not ev('()=>lgShown()') and ev('()=>getComputedStyle($("rows")).display') != 'none', ev('()=>V.view'))
     ev('()=>{V.navIdx=TAB_VIEWS.indexOf("live");selectTab("live",true)}'); time.sleep(3); chk('F_live_again', lg()['shown'] and lg()['zone'] == 'lg')
     scr = open(os.path.join(HERE, '..', 'app', 'js', 'screens.js')).read(); xml = open(os.path.join(HERE, '..', 'app', 'config.xml')).read()
-    chk('G_version_4_20_0', 'NickFlix 4.20.0' in scr and 'version="4.20.0"' in xml)   # 4.20.0: bumped
+    chk('G_version_4_20_1', 'NickFlix 4.20.1' in scr and 'version="4.20.1"' in xml)   # 4.20.1: bumped
     # --- H: retry storm guard + deeper VOD cushion on the proxy ---
     ev('()=>{P.open=true;P.vod=true;P.urls=["x"];P.ui=0;window.__ro=0;window.stopMedia=function(){};window.playURL=function(){window.__ro++};PB.ro=[];}')
     ev('()=>{for(var i=0;i<8;i++)pbReopen("t")}'); time.sleep(0.3)
