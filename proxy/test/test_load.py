@@ -108,7 +108,7 @@ def read_live(secs, rate=250000):
         try: d = s.recv(65536)
         except socket.timeout: continue
         if not d: closed = True; break
-        if ttfb is None: ttfb = time.time() - t0
+        if ttfb is None: ttfb = time.time() - t0; last = time.time()   # 4.19.1: the gap clock starts at the first byte (the proxy now holds a live start cushion back to 4 s)
         now = time.time(); gap = max(gap, now - last) if now - t1 > 3 else gap; last = now; total += len(d); pend += d
         while len(pend) >= 188:
             if pend[0] != 0x47: i = pend.find(b"\x47"); pend = pend[i:] if i >= 0 else bytearray(); break
