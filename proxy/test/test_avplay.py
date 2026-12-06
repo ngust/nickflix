@@ -107,8 +107,18 @@ g = []; last = time.time()
 for i in range(20):
     c3.read(1 * MB); g.append(time.time() - last); last = time.time(); time.sleep(0.4)
 out["play_gap_with_idle_conn_s"] = round(max(g), 2); bad += c3.bad; idle.close()
+# 4b. (4.19.2) a head reader that reads past the old 8 MB zone while c3 plays: the window must survive
+r0 = stat().get("vod_restarts"); t = time.time(); hc = Conn(0); got = hc.read(12 * MB); out["head12_read_mb"] = round(got / MB, 1); out["head12_s"] = round(time.time() - t, 2); bad += hc.bad; hc.close()
+out["head12_restarts"] = stat().get("vod_restarts") - r0
+g = []; last = time.time()
+for i in range(6):
+    c3.read(1 * MB); g.append(time.time() - last); last = time.time(); time.sleep(0.4)
+out["play_gap_after_head12_s"] = round(max(g), 2); bad += c3.bad
 # 5. real far seek
 t = time.time(); c3.close(); c4 = Conn(100 * MB); c4.read(2 * MB); out["far_seek_s"] = round(time.time() - t, 2); bad += c4.bad; c4.close()
+# 6. (4.19.2) stop, wait for the vod to go idle (6 s here, 20 s live), then press play again at the same title
+time.sleep(9); t = time.time(); pst0 = pst()["opens"]; out["reopen_probes_s"] = round(probe_set(SIZE - 65536), 2)
+c5 = Conn(250 * MB); c5.read(2 * MB); out["reopen_first_data_s"] = round(time.time() - t, 2); bad += c5.bad; out["reopen_provider_opens"] = pst()["opens"] - pst0; c5.close()
 out["byte_errors"] = bad; out["provider"] = pst(); time.sleep(1)
 try:
     st = stat(); out["restarts"] = st.get("vod_restarts"); out["detours"] = st.get("vod_detours"); out["rss_mb"] = st.get("rss_mb")

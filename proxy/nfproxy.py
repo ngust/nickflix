@@ -30,6 +30,9 @@ Idle:  upstream closes NF_IDLE seconds after the last TV client leaves (NF_VOD_I
 4.19:  subtitles - /subs/status, /subs/find, /subs/best, /subs/srt (OpenSubtitles.com, key in private/opensubtitles.key, cached in
        subs-cache/), /subs/nas (sidecar .srt via NF_MEDIA_MAP). See the "4.19 subtitles" block below.
 
+4.19.2: the last title's head/tail probe copies are kept 30 min after its window closes (re-open after a pause = 1 provider open, not 3);
+       head zone 16 MB so a header read past 8 MB no longer counts as a seek and throws the playing window away.
+
 4.19.1: buffering. AVPlay re-reads the file header and index (head, tail, head) on every open, seek and recovery; the proxy used to
        restart its single upstream for each of those and throw away the whole read-ahead window (a stall of 4-6 s every time).
        Probes are now answered from small pinned head/tail copies or one short side fetch, and the window stays; the window
@@ -50,7 +53,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.19.1"
+VERSION = "4.19.2"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -76,7 +79,7 @@ CFG = {
     "backup_keep": int(env("NF_BACKUP_KEEP", "12")), "backup_max": int(env("NF_BACKUP_MAX_MB", "8")) * 1048576,
 }
 CHUNK = 128 * 1024
-CFG["vod_back_mb"] = min(CFG["vod_back_mb"], CFG["mem_cap_mb"] / 4); PIN_MB = 12   # head + tail probe copies (HEAD_Z + TAIL_Z)
+CFG["vod_back_mb"] = min(CFG["vod_back_mb"], CFG["mem_cap_mb"] / 4); PIN_MB = 20   # head + tail probe copies (HEAD_Z + TAIL_Z)
 CFG["ring_mb"] = min(CFG["ring_mb"], CFG["mem_cap_mb"]); CFG["vod_ahead_mb"] = min(CFG["vod_ahead_mb"], CFG["mem_cap_mb"] - CFG["vod_back_mb"] - PIN_MB)
 BLK = 256 * 1024   # 4.18.1: storage block (fixed size -> no heap fragmentation; above the mmap threshold, so freeing returns RAM)
 TS = 188
@@ -149,7 +152,7 @@ class Blocks:
             if not d: break
             out.append(bytes(d)); got += len(d)
         return b"".join(out)
-STATS = {"started": time.time(), "upstream_opens": 0, "upstream_redirects": 0, "upstream_drops": 0, "client_conns": 0, "hls_fallbacks": 0, "vod_resumes": 0, "vod_restarts": 0, "vod_detours": 0, "host_switches": 0, "live_start_waits": 0, "live_start_wait_s": 0, "seeks_coalesced": 0, "ram_trims": 0, "last_error": ""}
+STATS = {"started": time.time(), "upstream_opens": 0, "upstream_redirects": 0, "upstream_drops": 0, "client_conns": 0, "hls_fallbacks": 0, "vod_resumes": 0, "vod_restarts": 0, "vod_detours": 0, "pin_cache_hits": 0, "host_switches": 0, "live_start_waits": 0, "live_start_wait_s": 0, "seeks_coalesced": 0, "ram_trims": 0, "last_error": ""}
 
 # ---------------------------------------------------------------- upstream HTTP
 class Upstream:
@@ -370,8 +373,10 @@ async def serve_live(path, w):
 
 # ---------------------------------------------------------------- VOD read-ahead
 MB = 1048576
-HEAD_Z = 8 * MB     # 4.19.1: AVPlay reads the container header (head) and index (tail) on every open, seek and recovery
+HEAD_Z = 16 * MB    # 4.19.2: 16 MB (was 8) - the TV sometimes reads the head right up to 8 MB and a read past the zone was treated as a seek, which threw the playing window away. 4.19.1: AVPlay reads the container header (head) and index (tail) on every open, seek and recovery
 TAIL_Z = 4 * MB
+PINCACHE = {}   # 4.19.2: head/tail probe copies of the last title, kept after its window closes (pause > 20 s, stop and press play again)
+PINCACHE_TTL = 1800
 class Vod:
     def __init__(self, path):
         self.path = path; self.url = CFG["upstream"] + path; self.size = None; self.ctype = "video/mp4"
@@ -445,7 +450,7 @@ class Vod:
         provider connection, so the window's upstream is paused meanwhile and resumed at the exact byte afterwards."""
         self.detours += 1; STATS["vod_detours"] += 1
         if self.size and off >= self.size - TAIL_Z and off >= HEAD_Z: off = self.size - TAIL_Z; n = TAIL_Z   # tail probe: take the whole tail zone once, later probes at any offset in it hit
-        n = max(1, min(n, 8 * MB)); was = self.pause_up(); t0 = now()
+        n = max(1, min(n, 6 * MB)); was = self.pause_up(); t0 = now()
         try:
             if was: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.4"))))
             up = await Upstream().open(self.url_now(), rng=off)   # open-ended on purpose: the provider paces a closed range at real time (8 MB took 7-40 s) but bursts an open one; we just stop reading after n bytes
@@ -482,10 +487,14 @@ class Vod:
                 self.up = await Upstream().open(self.url_now(), rng=self.we)
                 h = self.up.headers; self.ctype = h.get("content-type", self.ctype)
                 m = re.search(r"/(\d+)", h.get("content-range", ""))
-                if m: self.size = int(m.group(1))
+                nsz = None
+                if m: nsz = int(m.group(1))
                 elif self.up.status == 200 and "content-length" in h:
                     if self.we != 0: raise IOError("provider ignores Range")
-                    self.size = int(h["content-length"])
+                    nsz = int(h["content-length"])
+                if nsz is not None:
+                    if self.size is not None and nsz != self.size: self.pins = []   # 4.19.2: cached probe copies belong to a different file
+                    self.size = nsz
                 while not self.closed:
                     ahead = self.we - self.want
                     if ahead > ahead_cap:   # far enough ahead: let TCP backpressure hold the provider
@@ -522,6 +531,11 @@ class Vod:
         self.closed = True
         if self.task: self.task.cancel()
         if self.up: self.up.close()
+        try:
+            if self.size and not self.err:
+                self.harvest()
+                if self.pins: PINCACHE.clear(); PINCACHE[self.path] = (now(), self.pins, self.size, self.ctype)   # 4.19.2: only the last title's copies (<= 20 MB)
+        except Exception: pass
         self.buf.reset(self.buf.end)   # 4.18.1: release the window now (do not wait for the garbage collector)
         self.pins = []
         self.notify()
@@ -549,7 +563,14 @@ async def serve_vod(path, headers, w, r=None):
                 V2.close(); STATE["vod"] = None; V2 = None
             if not V2 or V2.path != path or V2.closed:
                 await stop_all("switch to vod " + redact(path))
-                V2 = Vod(path); STATE["vod"] = V2; await V2.start(off)
+                V2 = Vod(path); STATE["vod"] = V2
+                pc = PINCACHE.pop(path, None)
+                if pc and now() - pc[0] < PINCACHE_TTL and pc[2] and off < pc[2]:
+                    V2.pins = list(pc[1]); V2.size = pc[2]; V2.ctype = pc[3]
+                if V2.pin_get(off, 1) is not None:   # 4.19.2: the TV is re-reading the header / index of a title we just had: answer from the copies, no provider open until it asks for real data
+                    STATS["pin_cache_hits"] = STATS.get("pin_cache_hits", 0) + 1; V2.want = off
+                else:
+                    V2.pins = []; V2.size = None; await V2.start(off)
                 if V is not None and myseq is not None: V.active.discard(myseq)
                 V2.seq += 1; myseq = V2.seq; V2.active.add(myseq)
             elif myseq is None:
@@ -1002,6 +1023,7 @@ async def reaper():
                     if w0 is not None: X.cons_rate = max(0.0, (X.want - w0[1]) / (t - w0[0]))
                     cons[k] = (t, X.want)
             last[k] = (t, X.sent, getattr(X, "got", 0))
+        if PINCACHE and any(t - v[0] > PINCACHE_TTL for v in PINCACHE.values()): PINCACHE.clear()   # 4.19.2
         if TRIM["due"] and t >= TRIM["due"] and not STATE["live"] and not STATE["vod"]:
             TRIM["due"] = 0.0; await asyncio.sleep(0); r0 = rss_mb()
             FREE.clear(); import gc; gc.collect()
