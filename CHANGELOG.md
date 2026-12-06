@@ -2,6 +2,21 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## nfproxy 4.19.1 (proxy only, December 5; tag `proxy-v4.19.1`)
+TV app unchanged (4.20.1). Buffering investigation (Nick: "buffer is still a little weak and some shows don't buffer at all").
+- **Findings (proxy log, QNAP, Dec 2-5).** Every logged stall was VOD *through* the proxy (0 direct, 0 live stalls): episodes, movies and `.ts`/`.mkv` all take the same `/series|/movie` path; the app only goes direct when the proxy health check fails (never seen) or for My Media (local NAS, by design).
+  - *Weak buffer / stalls:* AVPlay re-reads the file header and index (head, tail, head) on every open, seek, skip and stall recovery. The single-upstream proxy restarted the provider connection for each of those and threw away the whole read-ahead window (e.g. a 160 MB window at 29-190 MB destroyed to refetch at 33.8 MB): 4-6 s of dead time per recovery on the TV, 6-10 s measured on the real provider (3 provider opens at ~2 s each). A second, idle or probing connection also froze the playing one (window position followed "newest request", not the playing one).
+  - *Shows that "don't buffer at all":* provider-side. Some files return `200` with a 5-byte body on every provider host (`1046412.ts`), others refuse/time out/send empty bodies for minutes (`2112776.mkv`, `469231.mkv`, `2162870.mkv`); the old proxy retried 0.2-8 s apart for 30 tries while the TV waited 30 s per attempt.
+  - *Live:* started with 0 s cushion (first data went straight to the TV).
+- **Probe pins + side fetch.** Head (8 MB) / tail (4 MB) copies are kept per title (12 MB); probes are answered from them or from one short open-ended side fetch (window's upstream paused and resumed at the exact byte). The window is never replaced for a probe; `skip back 14 MB` went from 5.5 s to 0 s, a held-open idle connection from freezing playback for 12 s to 0.4 s (local AVPlay-pattern test `test_avplay.py`, 1.3 s provider open latency, 1 connection enforced, byte exact).
+- **Window follows the playing connection** (longest-running reader that moved in the last 6 s), not the newest request. A seek a few MB ahead during a provider burst waits for the burst instead of reopening (fresh-burst rate x 1.5 s).
+- **Bigger read-ahead:** 192 MB (was 128 effective), RAM cap 256 MB for window + 32 MB behind + 12 MB probe copies (QNAP has ~2.8 GB available; RSS peak ~270 MB, idle 27 MB). A stuck provider read on a thin window times out after 6 s (was 12 s).
+- **Titles the provider cannot serve:** after 3 empty/5-byte answers the TV gets `502` within ~5 s (was 30 s+, then minutes of retries); the next request after 8 s tries again. Retries with no data back off 2-6 s. `NF_ALT_UPSTREAMS` (other provider hosts) exists but is off: the four known hosts redirect to the same storage node and return the same answer.
+- **Live start cushion:** the TV is served once the ring holds 3 MB (or 4 s of stream, at most 5 s): 3.7 s cushion measured (was 0).
+- **Diagnostics:** `vod client ... off= served= probe copy in ..s, longest wait, longest send block, ended:` per TV connection in `nfproxy.log`; `vod client waited Ns for data`, `blocked Ns in send (the TV was not reading)`; `/status` vod `detours`, `probe_hits`, `pins_mb`; STATS `vod_detours`, `host_switches`, `live_start_waits`.
+- A cancelled or failed provider open no longer leaves its socket open (it could count as a second connection).
+- Tests: `test_avplay.py` (new), `test_badtitle.py` (new), `test_load.py` (live gap measured from first byte), `test_proxy.py`, `memtest.py` all pass. `NF_VOD_AHEAD_MB=192` in `nfproxy.env.example`.
+
 ## 4.20.1
 TV app 4.20.1 (December 5). nfproxy unchanged at 4.19.0.
 - **Speed fix.** 4.20.0 was slow to respond because every title on a page was matched against all 300 themes (the "learned vibe" taste boost) and each theme row then scanned its whole candidate pool in one go. Measured off the TV on the real catalogue at 5x CPU slowdown: longest main-thread stall at start 8.4 s -> 1.1 s (4.19.0: 1.7 s), loading Shows 10.7 s -> 1.4 s (4.19.0: 3.0 s), key-press latency on Movies p90 1.2 s -> 0.2 s, worst 2.1 s -> 0.43 s (4.19.0: p90 0.34 s, worst 0.74 s).
