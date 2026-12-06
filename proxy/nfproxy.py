@@ -156,6 +156,10 @@ class Upstream:
     """One HTTP GET to the provider (follows redirects). Only ever created under GATE."""
     def __init__(self): self.r = self.w = None; self.status = 0; self.headers = {}
     async def open(self, url, rng=None, timeout=15, rng_end=None):
+        try: return await self._open(url, rng, timeout, rng_end)
+        except BaseException:   # 4.19.1: a cancelled / failed open must not leave its socket behind (it would count as a second provider connection)
+            self.close(); raise
+    async def _open(self, url, rng=None, timeout=15, rng_end=None):
         for hop in range(6):
             if hop == 0:   # redirect hops belong to the same logical open (previous socket already closed): not throttled
                 t = now(); at = max(t, OPEN["next"]); OPEN["next"] = at + CFG["open_gap"]   # reserve a slot: parallel callers queue behind each other
@@ -374,7 +378,7 @@ class Vod:
         self.buf = Blocks(0); self.want = 0; self.seq = 0; self.active = set(); self.last_start = 0.0; self.task = None; self.closed = False; self.up = None
         self.ev = asyncio.Event(); self.err = None; self.clients = 0; self.idle_since = now(); self.paused = False
         self.sent = 0; self.got = 0; self.reconnects = 0; self.restarts = 0; self.send_rate = 0.0; self.intake_rate = 0.0; self.cons_rate = 0.0
-        self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = 0; self.zero = 0
+        self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = 0; self.zero = 0
     # 4.18.1: the read-ahead window is fixed 256 KB blocks (Blocks): no big copies (4.17.1) and no heap fragmentation.
     @property
     def ws(self): return self.buf.start
@@ -444,7 +448,7 @@ class Vod:
         n = max(1, min(n, 8 * MB)); was = self.pause_up(); t0 = now()
         try:
             if was: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.4"))))
-            up = await Upstream().open(self.url_now(), rng=off, rng_end=off + n - 1)
+            up = await Upstream().open(self.url_now(), rng=off)   # open-ended on purpose: the provider paces a closed range at real time (8 MB took 7-40 s) but bursts an open one; we just stop reading after n bytes
             try:
                 if up.status != 206 and off != 0: raise IOError("provider ignores Range")
                 got = bytearray()
@@ -486,7 +490,7 @@ class Vod:
                     ahead = self.we - self.want
                     if ahead > ahead_cap:   # far enough ahead: let TCP backpressure hold the provider
                         await asyncio.sleep(0.1); continue
-                    d = await self.up.read(CHUNK, CFG["up_timeout"])
+                    d = await self.up.read(CHUNK, CFG["up_timeout"] if ahead >= 32 * MB else min(6.0, CFG["up_timeout"]))   # 4.19.1: thin window -> do not sit 12 s on a stuck provider connection
                     if not d: break
                     self.add(d); self.got += len(d)
                     t_ = now()
@@ -504,10 +508,12 @@ class Vod:
             except Exception as e:
                 if self.closed: return
                 fails += 1; self.reconnects += 1; STATS["vod_resumes"] += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "vod: %s" % err(e)
-                if self.got == g0: self.zero += 1   # this attempt delivered nothing (refused, timeout, or an empty body)
+                if self.got - g0 < 65536: self.zero += 1   # this attempt delivered (almost) nothing: refused, timeout, empty or 5-byte body
                 pdiag("vod", redact(self.path), "drop at %.1f MB (ahead %.1f MB, fail %d, host %d):" % (self.we / MB, (self.we - self.want) / MB, fails, self.host % (1 + len(CFG["alts"]))), err(e))
                 if self.up: self.up.close(); self.up = None
-                if fails > 30: self.err = err(e); pdiag("vod gave up after 30 failures"); self.notify(); return
+                if fails > 30: self.err = err(e); self.err_at = now(); pdiag("vod gave up after 30 failures"); self.notify(); return
+                if self.size is None and self.zero >= 3:   # 4.19.1: the provider never gave a real file (200 + a few bytes, empty body): tell the TV at once instead of after 30 s of retries
+                    self.err = "provider has no stream for this title: " + err(e); self.err_at = now(); pdiag("vod", redact(self.path), "unavailable at the provider (no file after 3 tries) - telling the TV"); self.notify(); return
                 if CFG["alts"] and self.zero >= 2 and self.zero % 2 == 0:   # 4.19.1: the title's host keeps failing -> try the next provider host
                     self.host += 1; STATS["host_switches"] += 1; pdiag("vod trying provider host #%d" % (self.host % (1 + len(CFG["alts"]))))
                 # 4.19.1: no data at all = provider-side trouble; do not hammer it (every failed open used to come 0.2-8 s apart)
@@ -539,6 +545,8 @@ async def serve_vod(path, headers, w, r=None):
     try:
         async with GATE:
             V2 = STATE["vod"]
+            if V2 and V2.path == path and V2.err and now() - V2.err_at > 8:   # an earlier failure is old enough: try the provider again
+                V2.close(); STATE["vod"] = None; V2 = None
             if not V2 or V2.path != path or V2.closed:
                 await stop_all("switch to vod " + redact(path))
                 V2 = Vod(path); STATE["vod"] = V2; await V2.start(off)

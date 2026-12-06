@@ -13,7 +13,7 @@ TV (NickFlix 4.10, Settings > Playback > Home buffering proxy: On)
 | | |
 |---|---|
 | **Live** | One upstream reader fills a RAM ring (default 96 MB ≈ 60–90 s HD). A TV that connects gets the last `NF_LEAD` (20) s as an instant burst, so its own buffer is full at once and it plays ~20 s behind live. Provider drop → reconnect with backoff (0.5…10 s) while the TV keeps playing out of the ring. 3 failures in a row on TS → switch upstream to HLS (segments are fed into the same TS stream), and back. TV reconnects to the same channel re-use the running upstream. |
-| **VOD** | Read-ahead download (`NF_VOD_AHEAD_MB`, 160 MB) ahead of the TV; upstream drops resume with `Range` at the exact byte; TV seeks inside the window are served locally, seeks outside restart the single upstream. |
+| **VOD** | Read-ahead download (`NF_VOD_AHEAD_MB`, 192 MB) ahead of the TV; 4.19.1: head/tail probes (AVPlay reads the file header and index on every open/seek) are answered from small pinned copies or one side fetch and never replace the window; upstream drops resume with `Range` at the exact byte; TV seeks inside the window are served locally, seeks outside restart the single upstream. |
 | **1 connection** | Global lock: switching channel / starting a movie closes the old upstream, waits `NF_GAP`, then opens the new one. Idle `NF_IDLE` s after the TV leaves → upstream closed. Nothing is fetched until the TV asks. |
 | **Safety** | Only `/live/`, `/movie/`, `/series/` paths to the fixed `NF_UPSTREAM` host are relayed (not an open proxy). Credentials are part of the TV's request path and are never stored or logged (logs show `/live/*/*/<id>`). |
 | **Status** | `GET /health` → `ok`; `GET /status` → JSON (cushion seconds, kbps, drops, mode, clients). |
