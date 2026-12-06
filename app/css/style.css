@@ -769,3 +769,18 @@ body.s-typing #search-q{visibility:hidden}
 #modebar .mode.recur.f{color:#fff;background:linear-gradient(135deg,#1e90ff,#6a4cff);border-color:#9fc2ff;transform:scale(1.07);box-shadow:0 0 0 3px rgba(80,130,255,.32),0 0 26px rgba(70,110,255,.75)}
 #modebar .mode.recur::after{content:"";display:inline-block;width:12px;height:12px;margin-left:12px;border-radius:50%;background:#2f7bff;border:2px solid #cfe0ff;box-shadow:0 0 8px rgba(47,123,255,.9)}
 #modebar .mode-hint{font-size:21px;color:#8d8d9a;padding:0 20px 0 14px}
+/* 4.21 Settings > Curation */
+.s2-pane input.cu-inp{width:1190px;font-size:30px;padding:16px 22px;border-radius:12px}
+.cu-kr{margin-bottom:10px}
+.cu-key{width:78px;height:66px;font-size:30px}
+.s2-pane .krow .cu-key.wide{width:190px;font-size:24px}
+.cu-hint{margin:10px 0 14px;font-size:22px;color:#9a9aa6}
+.cu-res{min-height:84px;padding:12px 26px}
+.cu-res.sel{background:#243349;border-color:#3e5f8f}
+.cu-res.f{border-color:#FFD400}
+.cu-actt{font-size:24px;font-weight:700;color:#ffb02e;margin:6px 0 10px}
+.s2-pane .chip.cu-item{width:385px;background:#1f2430;font-size:25px}
+.s2-pane .chip.cu-item.grab{background:#1e4fa8;border-color:#7fb0ff;color:#fff;box-shadow:0 0 0 3px rgba(80,130,255,.35)}
+.s2-pane .chip.cu-item.grab .cl::before{content:"\25C0  ";opacity:.9}
+.s2-pane .chip.cu-item.grab .cl::after{content:"  \25B6";opacity:.9}
+.badge.tag{white-space:nowrap}

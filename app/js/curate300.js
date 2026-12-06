@@ -210,7 +210,8 @@ function n3Build(type, h, today, salt, excl) {
   var va = qVibeAff(), vmax = 0; for (var v in va) vmax = Math.max(vmax, Math.abs(va[v]));
   var lm = 0; try { lm = learnMax("th") || 0; } catch (e) {}
   var ctx = { aff: aff, amax: amax, tp: PD.tp || {}, R: rtBox(), va: va, vmax: vmax, lm: lm, uk: qUKfav() || pf.celia, pf: pf };
-  var cand = THEMES.filter(function (t) { return thTypeOK(t, type) && !(excl && excl[t.id]); }).sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+  var sk4 = typeof ccSkipThemes === "function" ? ccSkipThemes(type) : {};   // 4.21: pinned themes are always on screen, hidden ones never come up
+  var cand = THEMES.filter(function (t) { return thTypeOK(t, type) && !(excl && excl[t.id]) && !sk4[t.id]; }).sort(function (a, b) { return a.id < b.id ? -1 : 1; });
   var rnd = dpRng(today + "|" + PF.id + "|n3|" + type + (salt ? "|" + salt : ""));
   var items = cand.map(function (t) {
     var w = n3Weight(t, ctx), cw = w * (last[t.id] === undefined ? 1 : n3Cool(last[t.id]));

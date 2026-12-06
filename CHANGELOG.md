@@ -2,6 +2,18 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## 4.21.0
+TV app 4.21.0 (December 5). nfproxy 4.19.1 (already on the QNAP; see the entry below).
+- **Settings > Curation** (new section, per profile, kept in the profile record so it rides along with the NAS profile backup). Movies and Shows are edited separately (OK on "Editing" switches).
+  - **Pinned rows:** any of the 300 themes or a genre / source row (Documentary, Comedy, Netflix Originals, Top Rated ...). Pinned rows sit right under Continue Watching in the order you choose, are not part of the 8 daily themes and are never dropped by the daily rotation or Re-curate (the rotation and Re-curate pick 8 other themes around them).
+  - **Hidden rows:** never shown in curated mode, the daily plan, Re-curate or the theme fallback. Pinning a hidden row un-hides it and the other way round.
+  - **Quick-filter buttons:** the tile row on Movies / Shows ("Collections for ..." with the Documentaries and British tiles) is now configurable: add any theme or genre row as a button, remove Documentaries (or British), reorder. Until a profile edits the list nothing changes (it is still driven by the favourite categories); "Back to the default buttons" restores that. A customised row is called "Quick filters for ..." and sits directly under Continue Watching. A button opens a page: a theme (plus up to three similar themes) or a genre row (plus the provider categories of that genre).
+  - **AI spotlight:** two switches (AI fiction, AI documentaries) pin those rows near the top of both Movies and Shows, after your own pins. On for Nick's profile, off for everyone else. AI documentaries is now a Shows theme too (the catalogue has too few AI documentary series today, so the row stays hidden on Shows until it has 8).
+  - **Search with autocomplete:** an on-screen keyboard (or the TV's own keyboard in the text box) filters live over every theme and genre / source row, using the same typo-tolerant matching as the main search, with a title count for each theme ("19 titles", "nothing today"). OK on a result offers Pin to top / Hide / Add as button (or the reverse when it is already set).
+  - **Lists** of pins, buttons and hidden rows: OK picks an item up, left / right move it, down removes it, OK drops it; OK on a hidden row shows it again.
+  - Settings apply as soon as you leave Settings, from the cached catalogue (no reload); the daily plan and any Re-curate set that contained a pinned or hidden theme are rebuilt.
+- Tests: new `t421` (defaults unchanged, pins / hides / buttons / AI spotlight, search, the key flow, per-profile storage, no catalogue reload); `t418` version check; `t4201` (real cache) also checks pins and speed.
+
 ## nfproxy 4.19.1 (proxy only, December 5; tag `proxy-v4.19.1`)
 TV app unchanged (4.20.1). Buffering investigation (Nick: "buffer is still a little weak and some shows don't buffer at all").
 - **Findings (proxy log, QNAP, Dec 2-5).** Every logged stall was VOD *through* the proxy (0 direct, 0 live stalls): episodes, movies and `.ts`/`.mkv` all take the same `/series|/movie` path; the app only goes direct when the proxy health check fails (never seen) or for My Media (local NAS, by design).

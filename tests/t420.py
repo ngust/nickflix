@@ -62,6 +62,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={'width': 1920, 'height': 1080}); pg.on('pageerror', lambda e: errs.append(str(e))); ev = pg.evaluate
     pg.route('**/px/**', route)
     pg.goto('http://localhost:8099/index.html'); ev(BOOT); pg.reload(); time.sleep(20); pg.keyboard.press('Enter'); time.sleep(4)
+    ev('()=>{if(typeof ccCfg==="function"){ccCfg().ai={fic:false,doc:false};savePD(true)}}')   # 4.21: Nick's AI spotlight pins rows on purpose; this test is about the unpinned ranking
     # ============================================================ 1. ranked rows + Re-curate
     ev('()=>{V.navIdx=TAB_VIEWS.indexOf("movies");buildView("movies")}'); time.sleep(12)
     SIMR = '''(ty)=>{var out=[],base=Date.UTC(2026,11,5),real=dpToday; for (var d=0; d<7; d++){var dt=new Date(base+d*86400000); dpToday=function(){return dt.getUTCFullYear()+"-"+(dt.getUTCMonth()+1)+"-"+dt.getUTCDate();};

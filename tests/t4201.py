@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NickFlix 4.20.1 test against a REAL catalogue cache (the provider dumps; never committed): Re-curate on Shows when the profile's
+"""NickFlix 4.20.1 + 4.21 test against a REAL catalogue cache (the provider dumps; never committed): Re-curate on Shows when the profile's
 Shows mode is Categories / Everything (the real TV had series=all, so the 4.20.0 mock test passed but the button was missing), the BLUE key,
 Live TV group order (Upcoming, Hockey, News, Sports, ...), the Hockey group, and no multi-second main-thread stalls at 4x CPU slowdown.
     NF_REAL_CACHE=/path/with/{vod_streams,series,vod_cats,series_cats,live_cats,live_streams}.json python3 tests/t4201.py
@@ -16,6 +16,7 @@ def chk(name, cond, info=None):
     global ok; R[name] = bool(cond) if info is None else [bool(cond), info]; ok = ok and bool(cond)
 PROF = '''(m)=>{localStorage.clear();localStorage.setItem("nf_intro","0");localStorage.setItem("nf_mini","0");localStorage.setItem("nf_profiles",JSON.stringify({list:[{id:"p1",name:"Nick",av:0}],last:"p1",seq:1}));}'''
 INSTR = '''(function(){window.__lt=[];try{new PerformanceObserver(function(l){l.getEntries().forEach(function(e){window.__lt.push(Math.round(e.duration))})}).observe({type:"longtask",buffered:true})}catch(e){}})()'''
+KEYS_ALL = '(ty)=>curatedRows(ty).map(function(r){return ccRowKey(r)})'
 def rows_ready(ev, n=6, tmo=180):
     t = time.time()
     while time.time() - t < tmo:
@@ -48,6 +49,25 @@ with sync_playwright() as p:
     ev('()=>{V.navIdx=TAB_VIEWS.indexOf("series");buildView("series")}'); rows_ready(ev, 6); time.sleep(3)
     lt = ev('()=>window.__lt'); R['longtasks_4x_ms'] = sorted(lt)[-5:]
     chk('P_no_long_stalls', max(lt or [0]) < 3000, sorted(lt)[-5:])
+    # ---- 4.21 Curation on the real catalogue: pins (themes + a genre row), AI spotlight, a hidden theme, custom buttons; still no multi-second stall
+    lt0 = len(ev('()=>window.__lt'))
+    ev('()=>{ccCfg().ai={fic:true,doc:true};ccPin("movies","th:heist",true);ccPin("movies","cat:Documentary",true);ccHide("movies","th:truecrime",true);ccBtn("movies","th:bestpicture",true);ccBtn("movies","cat:Comedy",true);ccBtn("series","th:aifiction",true);ST.cuDirty=false}')
+    ev('()=>{V.navIdx=TAB_VIEWS.indexOf("movies");buildView("movies")}'); rows_ready(ev, 6); time.sleep(4)
+    ks = ev('()=>V.rows.filter(function(r){return r.spec.kind!=="t"}).slice(0,5).map(function(r){return ccRowKey(r.spec)})'); R['pinned_movie_keys'] = ks
+    chk('C_pins_lead_on_real_catalogue', ks[:2] == ['th:heist', 'cat:Documentary'] and ks[2] == 'th:aifiction', ks)
+    chk('C_pinned_rows_have_titles', ev('()=>V.rows.slice(0,6).filter(function(r){return r.spec.theme||r.spec.title==="Documentary"}).every(function(r){return r.items&&r.items.length>=4})') is True)
+    chk('C_hidden_theme_absent', 'th:truecrime' not in ev(KEYS_ALL, 'movies'))
+    chk('C_custom_buttons_row', ev('()=>V.rows.some(function(r){return r.spec.kind==="t"&&/Quick filters/.test(r.spec.title)})') is True)
+    ev('()=>{rcPress("movies");buildView("movies")}'); rows_ready(ev, 6); time.sleep(3)
+    ks2 = ev('()=>V.rows.filter(function(r){return r.spec.kind!=="t"}).slice(0,3).map(function(r){return ccRowKey(r.spec)})')
+    chk('C_pins_survive_recurate_real', ks2[:2] == ['th:heist', 'cat:Documentary'], ks2)
+    ev('()=>{openLivePage("coll:movies:th:bestpicture")}'); time.sleep(5); rows_ready(ev, 1, 60)
+    chk('C_theme_button_page_has_titles', ev('()=>V.rows.length>=1&&V.rows[0].items&&V.rows[0].items.length>=8') is True, ev('()=>V.rows.length'))
+    pg.keyboard.press('Escape'); time.sleep(1)
+    ev('()=>{V.navIdx=TAB_VIEWS.indexOf("series");buildView("series")}'); rows_ready(ev, 6); time.sleep(3)
+    chk('C_series_ai_fiction_pinned', ev('()=>ccRowKey(V.rows.filter(function(r){return r.spec.kind!=="t"})[0].spec)') == 'th:aifiction')
+    lt2 = ev('()=>window.__lt')[lt0:]; R['curation_longtasks_4x_ms'] = sorted(lt2)[-5:]
+    chk('C_no_long_stalls_with_curation', max(lt2 or [0]) < 3000, sorted(lt2)[-5:])
     # ---- Live TV group order and the Hockey group
     ev('()=>{V.navIdx=TAB_VIEWS.indexOf("live");buildView("live")}'); time.sleep(10)
     ids = ev('()=>LG.groups.map(g=>g.id)'); R['live_groups'] = ids[:8]
