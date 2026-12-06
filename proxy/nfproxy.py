@@ -602,6 +602,9 @@ async def serve_vod(path, headers, w, r=None):
             if pos < V.ws or pos > V.we + 2 * MB + int(V.intake_rate):   # window is elsewhere
                 z = V.zone(pos)
                 if z and V.valuable() and now() > nodetour:   # probe read past its pinned copy: side fetch again, window stays
+                    await asyncio.sleep(0.3)   # a probe that was only reading a little has usually closed by now (the proxy runs ahead of it by the socket buffers)
+                    if r is not None and r.at_eof(): break
+                    if V.pin_get(pos, 1) is not None or V.near(pos): continue
                     async with GATE:
                         if STATE["vod"] is V and not V.closed and not V.near(pos) and V.pin_get(pos, 1) is None: await V.detour(pos, z)
                     if V.pin_get(pos, 1) is None: nodetour = now() + 5
