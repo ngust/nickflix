@@ -9,6 +9,16 @@ NickFlix does **not** include, sell, or point to any streams or provider
 logins. You must use your own **legal** IPTV subscription (and/or your own
 NAS media). Using this app with an unauthorized service is not allowed.
 
+## Demo
+
+[![Watch the NickFlix demo video](docs/media/nickflix-demo-poster.png)](docs/media/nickflix-demo.mp4)
+
+**[▶ Watch the demo video](docs/media/nickflix-demo.mp4)** (MP4, 1080p, 1 min 4 s, captions and music).
+Click the thumbnail or the link to open it in GitHub's video player, or [download it](docs/media/nickflix-demo.mp4?raw=true).
+The demo was recorded from app 4.16, so a few newer features (subtitles, the 300 themes, Re-curate and Settings › Curation) are not in it.
+
+**Current versions:** TV app **4.21.0** · home buffering proxy nfproxy **4.19.2**. See [CHANGELOG.md](CHANGELOG.md).
+
 ## Screenshots
 
 ![Live TV guide](screenshots/live-guide.png)
@@ -48,12 +58,13 @@ NAS media). Using this app with an unauthorized service is not allowed.
 ## Features
 
 - Profiles, avatars, My List, Continue Watching, and per-profile filters and taste
-- Live TV guide (Upcoming events for the next 7 days first, then categories, channel list, now/next/later preview) and a simple in-player channel list
-- Movies and Shows with curated rows, collections, quality filters, daily picks, and 300 themes that rotate daily per profile
-- Subtitles: tracks inside the video (and live captions), sidecar `.srt` files, and optional OpenSubtitles.com downloads through the home proxy; CC button on the pause bar, 8 text styles with a live preview
+- **Movies and Shows curation:** 300 themes (including AI documentaries, AI fiction, world cinema and highly rated outliers), ranked per profile for what you are most likely to enjoy, rotated daily, plus the **Re-curate** button (also the BLUE remote key) for a completely new set of themes
+- **Settings › Curation** (per profile): pin rows to the top for Movies and Shows separately, hide rows, choose the quick-filter buttons (Documentaries is optional), an **AI spotlight** switch for AI fiction and AI documentaries, and a typo-tolerant search with autocomplete and title counts
+- **Live TV guide:** an **Upcoming** section first (7 days of events, major events on top, with a details pane and one-press tune), then Hockey, News, Sports and the rest; channel list and now/next/later preview, plus a simple in-player channel list
+- **Subtitles:** tracks inside the video (and live captions), sidecar `.srt` files, and optional OpenSubtitles.com downloads through the home proxy; CC button on the pause bar, language choice and 8 text styles with a live preview
 - Sports (NHL + live events), News, and a NAS "My Media" library
 - Netflix-style pause bar (time left and end time) and hold-to-seek that speeds up the longer you hold
-- Resilient playback: buffers, reconnect, optional home buffering proxy on a NAS
+- Resilient playback: buffers, reconnect, optional home buffering proxy on a NAS (nfproxy 4.19.2 keeps the last title's header copies so pressing play again after a pause re-opens with one provider connection)
 - Typo-tolerant search, recent searches, and TV voice input (Samsung IME / Voice Interaction)
 - Several shuffled intro styles, plus an optional mini intro before a title
 - Profile backup to the TV and, if you run the proxy, to the NAS

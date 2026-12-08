@@ -2,6 +2,12 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## Docs (December 7, no version bump)
+Docs only; the TV app stays at 4.21.0 and nfproxy at 4.19.2.
+- Added the NickFlix demo video (the re-cut made on November 23, 2026, 1080p, 1 min 4 s, captions and music) as `docs/media/nickflix-demo.mp4`, with a poster frame `docs/media/nickflix-demo-poster.png`.
+- README: new **Demo** section near the top (thumbnail and link to the video) and a line with the current versions (app 4.21.0, nfproxy 4.19.2).
+- README feature list refreshed for 4.20 / 4.21: 300 curation themes and Re-curate, Settings > Curation (pins, hidden rows, quick-filter buttons, AI spotlight, search), Live TV Upcoming events first, subtitles.
+
 ## 4.21.0
 TV app 4.21.0 (December 5). nfproxy 4.19.1 (already on the QNAP; see the entry below).
 - **Settings > Curation** (new section, per profile, kept in the profile record so it rides along with the NAS profile backup). Movies and Shows are edited separately (OK on "Editing" switches).
