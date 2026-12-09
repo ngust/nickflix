@@ -30,6 +30,11 @@ Idle:  upstream closes NF_IDLE seconds after the last TV client leaves (NF_VOD_I
 4.19:  subtitles - /subs/status, /subs/find, /subs/best, /subs/srt (OpenSubtitles.com, key in private/opensubtitles.key, cached in
        subs-cache/), /subs/nas (sidecar .srt via NF_MEDIA_MAP). See the "4.19 subtitles" block below.
 
+4.19.3: a TV that comes back after the idle close (or a pause) always gets the provider reopened: a window that is not being fed
+       (no upstream task) no longer counts as "near" (it used to for the first 2 MB, so a re-open served from a small probe copy
+       sat at 0 intake until the TV gave up), and any waiting client may restart an unfed window, not only the newest one.
+       Read-behind is 128 MB (was 32; memory cap 384 MB, was 256), so the TV jumping back ~100 MB is served from the window.
+
 4.19.2: the last title's head/tail probe copies are kept 30 min after its window closes (re-open after a pause = 1 provider open, not 3);
        head zone 16 MB so a header read past 8 MB no longer counts as a seek and throws the playing window away.
 
@@ -53,7 +58,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.19.2"
+VERSION = "4.19.3"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -62,8 +67,8 @@ CFG = {
     "lead": float(env("NF_LEAD", "20")),                     # seconds behind live handed to the TV as an initial burst
     "ring_mb": float(env("NF_RING_MB", "48")),
     "vod_ahead_mb": float(env("NF_VOD_AHEAD_MB", "192")),
-    "mem_cap_mb": float(env("NF_MEM_CAP_MB", "256")),            # hard cap for the live ring and for VOD ahead+back, whatever the env says (QNAP RAM)
-    "vod_back_mb": float(env("NF_VOD_BACK_MB", "32")),          # keep this much already-played data (TV reconnects / small seeks are served from RAM)
+    "mem_cap_mb": float(env("NF_MEM_CAP_MB", "384")),            # hard cap for the live ring and for VOD ahead+back, whatever the env says (QNAP RAM)
+    "vod_back_mb": float(env("NF_VOD_BACK_MB", "128")),          # keep this much already-played data (TV reconnects / small seeks are served from RAM)
     "up_timeout": float(env("NF_UP_TIMEOUT", "12")),            # no upstream data for this long -> drop and reconnect at the exact byte
     "vod_idle": float(env("NF_VOD_IDLE", "20")),                # keep a paused/stopped title's window this long before closing the provider connection
     "open_gap": float(env("NF_OPEN_GAP", "0.5")),               # never open provider connections faster than this (retry-storm guard)
@@ -79,7 +84,7 @@ CFG = {
     "backup_keep": int(env("NF_BACKUP_KEEP", "12")), "backup_max": int(env("NF_BACKUP_MAX_MB", "8")) * 1048576,
 }
 CHUNK = 128 * 1024
-CFG["vod_back_mb"] = min(CFG["vod_back_mb"], CFG["mem_cap_mb"] / 4); PIN_MB = 20   # head + tail probe copies (HEAD_Z + TAIL_Z)
+CFG["vod_back_mb"] = min(CFG["vod_back_mb"], CFG["mem_cap_mb"] / 2); PIN_MB = 20   # head + tail probe copies (HEAD_Z + TAIL_Z)
 CFG["ring_mb"] = min(CFG["ring_mb"], CFG["mem_cap_mb"]); CFG["vod_ahead_mb"] = min(CFG["vod_ahead_mb"], CFG["mem_cap_mb"] - CFG["vod_back_mb"] - PIN_MB)
 BLK = 256 * 1024   # 4.18.1: storage block (fixed size -> no heap fragmentation; above the mmap threshold, so freeing returns RAM)
 TS = 188
@@ -383,7 +388,7 @@ class Vod:
         self.buf = Blocks(0); self.want = 0; self.seq = 0; self.active = set(); self.last_start = 0.0; self.task = None; self.closed = False; self.up = None
         self.ev = asyncio.Event(); self.err = None; self.clients = 0; self.idle_since = now(); self.paused = False
         self.sent = 0; self.got = 0; self.reconnects = 0; self.restarts = 0; self.send_rate = 0.0; self.intake_rate = 0.0; self.cons_rate = 0.0
-        self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = 0; self.zero = 0
+        self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = 0; self.zero = 0; self.detouring = 0
     # 4.18.1: the read-ahead window is fixed 256 KB blocks (Blocks): no big copies (4.17.1) and no heap fragmentation.
     @property
     def ws(self): return self.buf.start
@@ -396,8 +401,10 @@ class Vod:
     def notify(self): self.ev.set(); self.ev = asyncio.Event()
     def near(self, o):
         """in RAM, or arriving soon (a fresh provider burst of tens of MB/s beats a 1.7 s reopen for a seek a few MB ahead)"""
+        if not self.closed and not self.detouring and not self.feeding(): return self.ws <= o < self.we   # 4.19.3: nothing is arriving (idle-closed / probe-only window): nothing is "soon"
         r = self.up_rate if now() - self.up_t < 0.6 else 0.0
         return self.ws <= o <= self.we + 2 * MB + int(max(self.intake_rate, min(r * 1.5, 48 * MB)))
+    def feeding(self): return self.task is not None and not self.task.done()
     def url_now(self):
         hosts = [CFG["upstream"]] + CFG["alts"]; return hosts[self.host % len(hosts)] + self.path
     # ---- 4.19.1: head/tail probe copies. The window (the thing that keeps the TV fed) is never thrown away for a probe.
@@ -450,7 +457,7 @@ class Vod:
         provider connection, so the window's upstream is paused meanwhile and resumed at the exact byte afterwards."""
         self.detours += 1; STATS["vod_detours"] += 1
         if self.size and off >= self.size - TAIL_Z and off >= HEAD_Z: off = self.size - TAIL_Z; n = TAIL_Z   # tail probe: take the whole tail zone once, later probes at any offset in it hit
-        n = max(1, min(n, 6 * MB)); was = self.pause_up(); t0 = now()
+        n = max(1, min(n, 6 * MB)); was = self.pause_up(); t0 = now(); self.detouring += 1
         try:
             if was: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.4"))))
             up = await Upstream().open(self.url_now(), rng=off)   # open-ended on purpose: the provider paces a closed range at real time (8 MB took 7-40 s) but bursts an open one; we just stop reading after n bytes
@@ -468,7 +475,7 @@ class Vod:
             pdiag("vod probe fetch failed:", err(e))
         finally:
             if was: await asyncio.sleep(0.3)
-            self.resume_up()
+            self.resume_up(); self.detouring -= 1
     async def start(self, off):
         had = self.up is not None
         self.harvest()
@@ -620,7 +627,7 @@ async def serve_vod(path, headers, w, r=None):
                 w.write(pd); pos += len(pd); cs["pin"] += len(pd); V.pin_hits += 1; quiet = now(); await w.drain(); continue
             if r is not None and r.at_eof(): break   # the TV closed this connection
             if wait0 is None: wait0 = now()
-            if pos < V.ws or pos > V.we + 2 * MB + int(V.intake_rate):   # window is elsewhere
+            if pos < V.ws or pos > V.we + 2 * MB + int(V.intake_rate) or (not V.feeding() and not V.detouring):   # window is elsewhere (or nothing is feeding it)
                 z = V.zone(pos)
                 if z and V.valuable() and now() > nodetour:   # probe read past its pinned copy: side fetch again, window stays
                     await asyncio.sleep(0.3)   # a probe that was only reading a little has usually closed by now (the proxy runs ahead of it by the socket buffers)
@@ -630,9 +637,9 @@ async def serve_vod(path, headers, w, r=None):
                         if STATE["vod"] is V and not V.closed and not V.near(pos) and V.pin_get(pos, 1) is None: await V.detour(pos, z)
                     if V.pin_get(pos, 1) is None: nodetour = now() + 5
                     continue
-                if newest():
+                if newest() or (not V.feeding() and not V.detouring):   # 4.19.3: an unfed window is restarted by whichever client is waiting, not only the newest
                     async with GATE:
-                        if STATE["vod"] is V and newest() and not V.near(pos):
+                        if STATE["vod"] is V and (newest() or not V.feeding()) and not V.near(pos):
                             pdiag("vod client at %.1f MB is newest again: move upstream" % (pos / MB)); await V.start(pos)
             if V.err or now() - quiet > CFG["client_stall"]: cs["why"] = "err" if V.err else "no data %ds" % CFG["client_stall"]; break
             ev = V.ev
