@@ -2,6 +2,18 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## 4.21.1
+TV app 4.21.1 (December 8). nfproxy 4.19.3 (see below).
+- **VOD error recovery.** After an AVPlay error on a movie or episode (`InvalidAccessError` and others) the retry used to restart at 0:00 and could reuse a stuck player. Now the last position the picture really reached is remembered, a retry resumes there (about 2 s earlier) even when AVPlay reports 0 after the error, and the player is hard-closed (stop + close, checked) before every reopen.
+- VOD retries back off (2.5 s, 5 s, 7.5 s, 10 s) and stop after 5 failures with "Playback stopped (reason) - OK resume at h:mm - BACK exit" instead of looping.
+- Tests: new `t4211` (resume at the last good position when AVPlay reports 0 and the first reopens fail; hard close on every retry; gives up with the resume prompt).
+
+## nfproxy 4.19.3 (proxy only, December 8; tag `proxy-v4.19.3`)
+Fix for Poker Face stalling for good after a jump back (Dec 8, about 9:52 PM): the TV jumped back about 120 MB, the proxy restarted its provider connection, and every re-open afterwards sat at zero intake until the TV gave up.
+- **Re-open after the idle close always reopens the provider.** A window with no upstream task (idle-closed, or only the small probe copy from 4.19.2) counted as "near" for its first 2 MB, so a client that had read past the tiny probe copy waited for data that was never coming. An unfed window is no longer "near", and any waiting client (not only the newest) restarts it.
+- **Read-behind 128 MB (was 32), memory cap 384 MB (was 256).** A jump back of about 100 MB is served from the window with no provider restart. `NF_VOD_BACK_MB` is now limited to half the cap (was a quarter).
+- Tests: `proxy/test/test_vod_4193.py` (re-open after idle with a tiny probe copy; a 20 MB jump back served without a restart; the new defaults). The re-open test fails on 4.19.2 (stuck at 0.9 MB) and passes on 4.19.3.
+
 ## Docs (December 7, no version bump)
 Docs only; the TV app stays at 4.21.0 and nfproxy at 4.19.2.
 - Added the NickFlix demo video (the re-cut made on November 23, 2026, 1080p, 1 min 4 s, captions and music) as `docs/media/nickflix-demo.mp4`, with a poster frame `docs/media/nickflix-demo-poster.png`.

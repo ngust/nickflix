@@ -23,7 +23,8 @@ var PB = {
   },
   ORDER: ["stable", "max", "normal", "large"], DEF: "stable",
   gen: 0, tries: 0, lastClose: 0, lastT: -1, lastMove: 0, bufAt: 0, wdT: null, rcT: null, zapT: null, prepT: null, rfT: null, okFmt: {}, maxTries: 8, GAP: 1200,
-  sess: null, fs: null, fsDirty: 0, graceUntil: 0, bufCounted: false
+  sess: null, fs: null, fsDirty: 0, graceUntil: 0, bufCounted: false,
+  goodT: 0   /* 4.21.1: last position (ms) the picture really moved to on a VOD - the resume point when AVPlay is in a bad state and reports 0 */
 };
 /* buffering right after start or after a seek (resume, jumps, scrubbing) is expected - not a stall */
 function pbGrace(ms) { PB.graceUntil = Math.max(PB.graceUntil, Date.now() + (ms || 12000)); }
@@ -252,6 +253,8 @@ stopMedia = function () {
   clearTimeout(PB.prepT); clearTimeout(PB.bwT); PB.bwT = null; clearInterval(PB.wdT); PB.wdT = null; pbRefillEnd(true);
   var had = false; try { had = P.useAV && avOK() && webapis.avplay.getState() !== "NONE"; } catch (e) {}
   _stopMedia46();
+  /* 4.21.1: after an AVPlay error the instance can be stuck (InvalidAccessError on every open): make sure it is really closed, then the next open starts clean */
+  if (P.useAV && avOK()) { try { var s2 = webapis.avplay.getState(); if (s2 && s2 !== "NONE") { try { webapis.avplay.stop(); } catch (e1) {} try { webapis.avplay.close(); } catch (e2) {} pdiag("hard-close", s2); } } catch (e3) {} }
   if (had) PB.lastClose = Date.now();
 };
 
@@ -325,7 +328,7 @@ function pbWatch(gen) {
     try { if (P.useAV) { st = webapis.avplay.getState(); t = webapis.avplay.getCurrentTime(); } else { var v = $("video"); st = v.paused ? "PAUSED" : "PLAYING"; t = v.currentTime * 1000; } } catch (e) { return; }
     if (st === "PAUSED") { PB.lastMove = Date.now(); return; }
     if (t !== PB.lastT) {
-      PB.lastT = t; PB.lastMove = Date.now();
+      PB.lastT = t; PB.lastMove = Date.now(); if (P.vod && t > 0 && st !== "NONE" && st !== "IDLE") PB.goodT = t;
       if (!P.vod) pbFmtNote(pbFmtOf(P.curURL || ""), "s");
       pbMaybeStepUp();
       return;
@@ -347,6 +350,7 @@ function pbTrouble(kind, why) {
   if (!P.vod && P.started) pbFmtNote(pbFmtOf(P.curURL || ""), "b");
   if (P.started) { PB.sess.rc.push(Date.now()); pbEscalate(true); }
   var at = 0; try { if (P.vod && P.useAV) at = webapis.avplay.getCurrentTime() || 0; else if (P.vod) at = $("video").currentTime * 1000; } catch (e) {}
+  if (P.vod && !(at > 0) && PB.goodT > 0) { at = PB.goodT; pdiag("resume-from-good", Math.round(at / 1000) + "s"); }   // 4.21.1: a broken AVPlay reports 0 - never restart the title from the beginning
   if (P.vod && at > 0) P.resume = Math.max(0, at - 2000);   // a little overlap so nothing is skipped
   stopMedia();
   // never-started + hard format errors: go straight to the alternate URL (old 4.6 behaviour)
@@ -355,10 +359,10 @@ function pbTrouble(kind, why) {
   if (PB.tries === 2 && pxIsOurs(P.curURL || "")) {
     pxCheck(function (ok) { if (ok === false && P.open) { pdiag("proxy-down", ""); PX.downAt = Date.now(); toastSafe("Home proxy not answering \u2013 playing direct"); if (!P.vod) { P.urls = liveURLs(P.item); P.ui = 0; } } });
   }
-  var max = P.vod ? 4 : PB.maxTries;
+  var max = P.vod ? 5 : PB.maxTries;
   if (PB.tries > max) {
     pdiag("gaveup", kind); pbBadge(""); PB.tries = 0;
-    osd("Lost the stream (" + (why || kind) + ")", "OK  try again      BACK  exit" + (P.list ? "      \u25B2 \u25BC  another channel" : ""), true);
+    osd(P.vod ? "Playback stopped (" + (why || kind) + ")" : "Lost the stream (" + (why || kind) + ")", (P.vod && P.resume > 0 ? "OK  resume at " + fmtTime(P.resume) + "      BACK  exit" : "OK  try again      BACK  exit") + (P.list ? "      \u25B2 \u25BC  another channel" : ""), true);
     P.dead = true; return;
   }
   // after 3 failed tries on live, flip HLS <-> TS
@@ -366,6 +370,7 @@ function pbTrouble(kind, why) {
   var delay = [0, 1000, 2000, 4000, 6000, 8000, 10000, 12000, 15000][Math.min(PB.tries, 8)];
   /* 4.18: retry cooldown - the proxy already resumes the provider by itself, so give it a moment; never reopen faster than every 1.5 s */
   if (pxIsOurs(P.curURL || "") && PB.tries === 1) delay = 700;
+  if (P.vod && PB.tries >= 2) delay = Math.max(delay, 2500 * (PB.tries - 1));   // 4.21.1: VOD retries back off (2.5 s, 5 s, 7.5 s, 10 s) so the proxy can reopen the provider in between
   delay = Math.max(delay, 1500 - (Date.now() - (PB.openAt || 0)));
   if (delay < 0) delay = 0;
   P.started = P.vod ? P.started : false;
@@ -536,6 +541,7 @@ function pbReopen(why) {
   PB.ro.push(nowT);
   var at = 0; try { if (P.vod && P.useAV) at = webapis.avplay.getCurrentTime() || 0; else if (P.vod) at = $("video").currentTime * 1000; } catch (e) {}
   ++PB.gen; clearTimeout(PB.rcT);
+  if (P.vod && !(at > 0) && PB.goodT > 0) at = PB.goodT;
   if (P.vod && at > 0) P.resume = Math.max(0, at - 2000);
   stopMedia();
   if (!P.vod) P.started = false;
@@ -554,7 +560,7 @@ function pbMaybeStepUp() {
 
 /* ---------- start / zap / close ---------- */
 var _startPlayback46 = startPlayback;
-startPlayback = function (title, urls, vod, resumeMs) { PB.tries = 0; P.dead = false; PB.sess = pbNewSess(); pbRefillEnd(true); clearTimeout(PB.rcT); clearTimeout(PB.zapT); pbBadge(""); _startPlayback46(title, urls, vod, resumeMs); };
+startPlayback = function (title, urls, vod, resumeMs) { PB.tries = 0; PB.goodT = 0; P.dead = false; PB.sess = pbNewSess(); pbRefillEnd(true); clearTimeout(PB.rcT); clearTimeout(PB.zapT); pbBadge(""); _startPlayback46(title, urls, vod, resumeMs); };
 zap = function (d) {
   if (!P.list) { osd(null, hintText(), false); return; }
   var n = P.idx + d; if (n < 0 || n >= P.list.length) return;

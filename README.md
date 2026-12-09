@@ -17,7 +17,7 @@ NAS media). Using this app with an unauthorized service is not allowed.
 Click the thumbnail or the link to open it in GitHub's video player, or [download it](docs/media/nickflix-demo.mp4?raw=true).
 The demo was recorded from app 4.16, so a few newer features (subtitles, the 300 themes, Re-curate and Settings › Curation) are not in it.
 
-**Current versions:** TV app **4.21.0** · home buffering proxy nfproxy **4.19.2**. See [CHANGELOG.md](CHANGELOG.md).
+**Current versions:** TV app **4.21.1** · home buffering proxy nfproxy **4.19.3**. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Screenshots
 
@@ -64,12 +64,12 @@ The demo was recorded from app 4.16, so a few newer features (subtitles, the 300
 - **Subtitles:** tracks inside the video (and live captions), sidecar `.srt` files, and optional OpenSubtitles.com downloads through the home proxy; CC button on the pause bar, language choice and 8 text styles with a live preview
 - Sports (NHL + live events), News, and a NAS "My Media" library
 - Netflix-style pause bar (time left and end time) and hold-to-seek that speeds up the longer you hold
-- Resilient playback: buffers, reconnect, optional home buffering proxy on a NAS (nfproxy 4.19.2 keeps the last title's header copies so pressing play again after a pause re-opens with one provider connection)
+- Resilient playback: buffers, reconnect, optional home buffering proxy on a NAS (nfproxy 4.19.3 keeps the last title's header copies so pressing play again after a pause re-opens with one provider connection)
 - Typo-tolerant search, recent searches, and TV voice input (Samsung IME / Voice Interaction)
 - Several shuffled intro styles, plus an optional mini intro before a title
 - Profile backup to the TV and, if you run the proxy, to the NAS
 
-See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.21.0).
+See [CHANGELOG.md](CHANGELOG.md) for the full version history (v1 through v4.21.1).
 
 ## Requirements
 
