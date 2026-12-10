@@ -203,7 +203,7 @@ function stApp(inner, ln) {
     else bkFetch(function () { if (OV.top() === ST && ST.cat === "app" && !ST.page) renderSettings("\u0000"); });
   }
   inner.appendChild(ce("div", "s-sec", "About"));
-  inner.appendChild(ce("div", "s-note", "NickFlix 4.21.1  \u00b7  " + AVATARS + " avatars  \u00b7  Settings per profile: " + PF.name));
+  inner.appendChild(ce("div", "s-note", "NickFlix 4.22.0  \u00b7  " + AVATARS + " avatars  \u00b7  Settings per profile: " + PF.name));
 }
 function liveCodes() {
   var cnt = {}; cats.live.forEach(function (c) { if (!c.adult) cnt[c.code] = (cnt[c.code] || 0) + 1; }); return cnt;

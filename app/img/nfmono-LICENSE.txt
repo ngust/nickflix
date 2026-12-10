@@ -1,0 +1,3 @@
+nfmono.woff is a subset (ASCII, braille, block and box-drawing characters) of DejaVu Sans Mono,
+used by the 4.22 loading animation. DejaVu fonts are free software: Bitstream Vera Fonts copyright,
+DejaVu changes are in the public domain. Full license: https://dejavu-fonts.github.io/License.html

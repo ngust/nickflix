@@ -1,0 +1,14 @@
+/* 4.22.0 terminal-style loader */
+@font-face{font-family:"NFMono";src:url("../img/nfmono.woff") format("woff");font-weight:normal;font-style:normal}
+#nfspin{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);z-index:50;margin:0;padding:26px 36px 28px;min-width:760px;
+  font:400 27px/1.42 "NFMono","DejaVu Sans Mono",monospace;color:#d7dde4;background:rgba(8,10,14,.78);border:1px solid rgba(120,200,255,.22);
+  border-radius:14px;box-shadow:0 10px 50px rgba(0,0,0,.55);white-space:pre;pointer-events:none}
+#nfspin.off{display:none}
+#nfspin .sp{color:#5fd7ff}
+#nfspin .hd{color:#ff5f87;font-weight:700}
+#nfspin .ti{color:#fff}
+#nfspin .dim{color:#5c6773}
+#nfspin .bar{color:#5fd7ff}
+#nfspin .pc{color:#ffd75f}
+#nfspin .s0{color:#6f7a86}#nfspin .s1{color:#9aa6b2}#nfspin .s2{color:#d0dae4}#nfspin .s3{color:#fff;text-shadow:0 0 8px rgba(95,215,255,.9)}
+.nfspin-on #osd-status{visibility:hidden}
