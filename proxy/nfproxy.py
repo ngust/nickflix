@@ -58,7 +58,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.19.4"
+VERSION = "4.19.5"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -85,6 +85,8 @@ CFG = {
     "chk_bytes": int(float(env("NF_CHK_KB", "192")) * 1024), "chk_secs": float(env("NF_CHK_SECS", "3")), "chk_gap": float(env("NF_CHK_GAP", "1.2")), "chk_retry": float(env("NF_CHK_RETRY", "60")),
     "chk_quiet": float(env("NF_CHK_QUIET", "900")),             # nightly re-check only after this many s without any TV stream request
     "chk_night": env("NF_CHK_NIGHT", "1-6"), "chk_budget": int(env("NF_CHK_BUDGET", "1500")),
+    "chk_refuse_check": int(env("NF_CHK_REFUSE_CHECK", "3")),   # 4.19.5: after this many refusals in a row, one account-status call (stop only if the account is not active)
+    "chk_host_dead": int(env("NF_CHK_HOST_DEAD", "5")),         # 4.19.5: this many refusals in a row from one stream host = on the retry pass its channels are marked refused without the retry probe (0 = off)
     "backup_dir": env("NF_BACKUP_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "backups", "profiles")),
     "backup_keep": int(env("NF_BACKUP_KEEP", "12")), "backup_max": int(env("NF_BACKUP_MAX_MB", "8")) * 1048576,
 }
@@ -167,7 +169,7 @@ STATS = {"started": time.time(), "upstream_opens": 0, "upstream_redirects": 0, "
 # ---------------------------------------------------------------- upstream HTTP
 class Upstream:
     """One HTTP GET to the provider (follows redirects). Only ever created under GATE."""
-    def __init__(self): self.r = self.w = None; self.status = 0; self.headers = {}
+    def __init__(self): self.r = self.w = None; self.status = 0; self.headers = {}; self.host = ""
     async def open(self, url, rng=None, timeout=15, rng_end=None):
         try: return await self._open(url, rng, timeout, rng_end)
         except BaseException:   # 4.19.1: a cancelled / failed open must not leave its socket behind (it would count as a second provider connection)
@@ -189,7 +191,7 @@ class Upstream:
             line = await asyncio.wait_for(self.r.readline(), timeout)
             m = re.match(rb"HTTP/\d\.\d (\d+)", line or b"")
             if not m: raise IOError("bad status line")
-            self.status = int(m.group(1)); self.headers = {}
+            self.status = int(m.group(1)); self.headers = {}; self.host = u.hostname or ""
             while True:
                 l = await asyncio.wait_for(self.r.readline(), timeout)
                 if not l or l in (b"\r\n", b"\n"): break
@@ -954,16 +956,18 @@ async def serve_subs(path, target, w):
 # rest (NF_CHK_BUDGET) are re-checked, so channels come back by themselves. Any TV stream request stops a run at once.
 ACT = {"t": 0.0}
 CHKF = env("NF_CHK_FILE", os.path.join(HERE, "deadch.json"))
-CHK = {"ids": {}, "dead": {}, "ok": {}, "fail1": {}, "ts": 0, "acct": None, "job": None, "state": "idle", "note": "", "done": 0, "todo": 0, "night": 0.0, "runs": 0, "probes": 0, "full": 0}
+CHK = {"ids": {}, "dead": {}, "ok": {}, "fail1": {}, "f1h": {}, "ts": 0, "acct": None, "job": None, "state": "idle", "note": "", "done": 0, "todo": 0, "night": 0.0, "runs": 0, "probes": 0, "full": 0}
 def chk_load():
     try:
         with open(CHKF, encoding="utf-8") as f: d = json.load(f)
         CHK["ids"] = {int(k): v for k, v in (d.get("ids") or {}).items()}; CHK["dead"] = {int(k): v for k, v in (d.get("dead") or {}).items()}
-        CHK["ok"] = {int(k): v for k, v in (d.get("ok") or {}).items()}; CHK["ts"] = d.get("ts", 0); CHK["night"] = d.get("night", 0.0); CHK["full"] = d.get("full", 0)
+        CHK["ok"] = {int(k): v for k, v in (d.get("ok") or {}).items()}; CHK["ts"] = d.get("ts", 0);
+        CHK["fail1"] = {int(k): v[0] for k, v in (d.get("fail1") or {}).items()}; CHK["f1h"] = {int(k): v[1] for k, v in (d.get("fail1") or {}).items()}   # 4.19.5: [time, host]
+        CHK["night"] = d.get("night", 0.0); CHK["full"] = d.get("full", 0)
     except FileNotFoundError: pass
     except Exception as e: log("chk: could not read", CHKF, err(e))
 def chk_save():
-    d = {"v": 1, "ts": CHK["ts"], "night": CHK["night"], "full": CHK["full"], "ids": {str(k): v for k, v in CHK["ids"].items()}, "dead": {str(k): v for k, v in CHK["dead"].items()}, "ok": {str(k): v for k, v in CHK["ok"].items()}}
+    d = {"v": 1, "ts": CHK["ts"], "night": CHK["night"], "full": CHK["full"], "ids": {str(k): v for k, v in CHK["ids"].items()}, "dead": {str(k): v for k, v in CHK["dead"].items()}, "ok": {str(k): v for k, v in CHK["ok"].items()}, "fail1": {str(k): [v, CHK["f1h"].get(k, "")] for k, v in CHK["fail1"].items()}}
     try:
         tmp = CHKF + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f: json.dump(d, f, separators=(",", ":"))
@@ -974,7 +978,7 @@ def chk_summary():
     return {"state": CHK["state"], "note": CHK["note"], "ids": len(CHK["ids"]), "dead": len(CHK["dead"]), "checked": len(CHK["ok"]) + len(CHK["dead"]), "done": CHK["done"], "todo": CHK["todo"], "acct": CHK["acct"] is not None, "probes": CHK["probes"], "last_change": CHK["ts"], "full_scan": CHK["full"]}
 async def chk_probe(sid):
     u, p = CHK["acct"]; t0 = now(); got = 0; first = b""; why = ""
-    up = Upstream()
+    up = Upstream(); r0 = STATS["upstream_redirects"]
     try:
         await up.open(CFG["upstream"] + "/live/%s/%s/%d.ts" % (urllib.parse.quote(u, safe=""), urllib.parse.quote(p, safe=""), sid), timeout=4)
         while got < CFG["chk_bytes"] and now() - t0 < CFG["chk_secs"] + 1:
@@ -991,7 +995,13 @@ async def chk_probe(sid):
     if m: code = int(m.group(1))
     ok = got >= 32768
     if not ok and not why: why = "only %d KB" % (got // 1024) if got else "no data"
-    return ok, why, code, got
+    return ok, why, code, got, up.host, STATS["upstream_redirects"] - r0
+REFUSE = (401, 403, 407, 451)   # 4.19.5: a channel's stream host refusing = the channel is unavailable (Nick, Dec 10)
+LIMITS = (429, 456, 458, 509)   # provider-wide limits: never counted as a dead channel by themselves
+def chk_dead_mark(sid, t, why):
+    CHK["fail1"].pop(sid, None); CHK["ok"].pop(sid, None)
+    if sid not in CHK["dead"]: CHK["ts"] = t
+    CHK["dead"][sid] = [t, why[:60]]
 async def chk_account():
     """one player_api call before a run: account active and the connection free (never probe while another device uses it)"""
     u, p = CHK["acct"]; up = Upstream()
@@ -1018,8 +1028,8 @@ async def chk_run(job):
     ids = [i for i in ids if max(CHK["ok"].get(i, 0), (CHK["dead"].get(i) or [0])[0]) < job["t0"]]   # not checked yet in this run (a stopped run resumes)
     ids.sort(key=lambda i: (0 if i in CHK["dead"] else 1, CHK["ok"].get(i, 0)))
     CHK["state"] = "running"; CHK["todo"] = len(ids) + len(CHK["fail1"]); CHK["done"] = 0; CHK["note"] = job["kind"]
-    ok_c, run_fail, blocked = 0, 0, 0
-    q = list(ids); last_save = now()
+    run_fail = 0; refused = 0; streak_host = ""; hstreak = 0
+    q = list(ids); last_save = now(); second = False
     while q or CHK["fail1"]:
         if not q:   # second pass: channels that failed once, at least a minute after their first try
             due = [i for i, t in CHK["fail1"].items() if time.time() - t >= CFG["chk_retry"]]
@@ -1027,26 +1037,46 @@ async def chk_run(job):
                 await asyncio.sleep(2)
                 if chk_busy(job["quiet"]) or job is not CHK["job"]: break
                 continue
-            q = due
+            q = due; second = True
         sid = q.pop(0)
         if chk_busy(job["quiet"]) or job is not CHK["job"]: q.insert(0, sid); CHK["state"] = "paused"; CHK["note"] = "stopped: the TV is using the proxy"; log("chk: paused (TV active)"); break
+        # 4.19.5: retry of a channel whose stream host refused NF_CHK_HOST_DEAD times in a row: refused without probing (counts as its second failure)
+        if second and CFG["chk_host_dead"] > 0 and streak_host and hstreak >= CFG["chk_host_dead"] and CHK["f1h"].get(sid) == streak_host:
+            t = int(time.time()); CHK["done"] += 1
+            chk_dead_mark(sid, t, "host %s refuses (no retry probe)" % streak_host)
+            if now() - last_save > 30: chk_save(); last_save = now()
+            continue
         async with GATE:
             if chk_busy(job["quiet"]): q.insert(0, sid); CHK["state"] = "paused"; CHK["note"] = "stopped: the TV is using the proxy"; break
-            ok, why, code, got = await chk_probe(sid)
+            ok, why, code, got, host, hops = await chk_probe(sid)
         t = int(time.time()); CHK["done"] += 1
+        edge = host if hops > 0 else ""   # stream host reached by a redirect from the portal (the portal itself is never treated as a host)
+        stop = ""
         if ok:
-            ok_c += 1; run_fail = 0; blocked = 0; CHK["ok"][sid] = t; CHK["fail1"].pop(sid, None)
+            run_fail = 0; refused = 0; hstreak = 0; streak_host = ""
+            CHK["ok"][sid] = t; CHK["fail1"].pop(sid, None); CHK["f1h"].pop(sid, None)
             if CHK["dead"].pop(sid, None) is not None: CHK["ts"] = t; log("chk: channel %d is back" % sid)
         else:
-            run_fail += 1
-            if code in (401, 407, 429, 456, 458, 509) or "max" in why.lower(): blocked += 1
-            if sid in CHK["fail1"]:
-                CHK["fail1"].pop(sid, None); CHK["ok"].pop(sid, None)
-                if sid not in CHK["dead"]: CHK["ts"] = t
-                CHK["dead"][sid] = [t, why[:60]]
-            else: CHK["fail1"][sid] = t; CHK["todo"] += 1
-        if blocked >= 3 or run_fail >= 40:
-            CHK["state"] = "stopped"; CHK["note"] = "stopped: provider refused %d in a row (%s) - not retrying until the next run" % (run_fail, why[:60]); log("chk:", CHK["note"]); CHK["job"] = None; break
+            refusal = code in REFUSE
+            limit = code in LIMITS or "max" in why.lower()
+            if sid in CHK["fail1"] and not limit:
+                chk_dead_mark(sid, t, why); CHK["f1h"].pop(sid, None)
+            elif sid not in CHK["fail1"] and not limit:
+                CHK["fail1"][sid] = t; CHK["f1h"][sid] = edge; CHK["todo"] += 1
+            if refusal:
+                refused += 1
+                if edge and edge == streak_host: hstreak += 1
+                else: streak_host = edge; hstreak = 1 if edge else 0
+            else:
+                refused = 0
+                if not limit: run_fail += 1
+            if limit: refused = max(refused, CFG["chk_refuse_check"])   # a provider-wide limit: check the account now
+            if (CFG["chk_refuse_check"] > 0 and refused >= CFG["chk_refuse_check"]) or run_fail >= 40:
+                good, awhy = await chk_account()
+                if not good: stop = "stopped: %s (after %d refusals / %d failures in a row)" % (awhy, refused, run_fail)
+                else: refused = 0; run_fail = 0
+        if stop:
+            CHK["state"] = "stopped"; CHK["note"] = stop + " - not retrying until the next run"; log("chk:", CHK["note"]); CHK["job"] = None; break
         if now() - last_save > 30: chk_save(); last_save = now()
         await asyncio.sleep(CFG["chk_gap"])
     else:

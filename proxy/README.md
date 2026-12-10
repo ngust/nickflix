@@ -54,6 +54,9 @@ retries a failure once a minute or more later, and lists channels that failed tw
 Any TV stream request stops a run at once. Nightly (`NF_CHK_NIGHT`, default 1-6 on the NAS clock, after `NF_CHK_QUIET` = 900 s of quiet)
 the dead ones and the `NF_CHK_BUDGET` (1500) oldest-checked channels are re-checked. `GET /chk/status` shows progress and the latest dead
 channels; results are kept in `deadch.json` (ids and times only). `NF_CHK=0` turns it off.
+4.19.5: a stream host refusing a channel (401, 403, 407, 451) is a failure like no data, so the channel is dead after its retry. After
+`NF_CHK_REFUSE_CHECK` (3) refusals in a row one account-status call decides: account active = keep going, otherwise stop. On the retry pass, channels of a
+stream host that refused `NF_CHK_HOST_DEAD` (5) times in a row are marked refused without a retry probe.
 
 ## Keep-alive / autostart (native QTS)
 `keepalive.sh` starts the proxy only when `/health` does not answer. Run it from cron every 5 minutes:

@@ -2,6 +2,14 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## nfproxy 4.19.5 (December 10; tag `proxy-v4.19.5`)
+Nick's decision (December 10): channels whose stream host refuses connections (HTTP 407 from the US-P host, and similar refusals such as 401 / 403 / 451) count as dead and are hidden.
+- **A refusal is a channel failure.** 401, 403, 407 and 451 on a channel's stream count like "no data": after the usual one retry at least a minute later the channel is listed in `/chk/dead`. Provider-wide limit answers (429, 456, 458, 509, "max connections") are never counted as dead by themselves; they trigger the account check.
+- **Repeated refusals no longer stop the check.** 4.19.4 stopped the whole run after 3 refusals in a row. Now, after `NF_CHK_REFUSE_CHECK` (3) refusals in a row, the checker makes one account-status call (player_api): if the account is active and its connection is free, the run carries on; only if the account is not active / blocked (or the connection is in use elsewhere) does it stop. The same account check applies to 40 ordinary failures in a row.
+- **Dead stream host, no retry probes.** When one stream host (reached by a redirect from the portal; the portal itself never counts) refused `NF_CHK_HOST_DEAD` (5) times in a row, the retry pass marks that host's channels that already failed once as refused without probing them again, which halves the probes spent on a host like US-P. Every channel is still probed at least once, so a channel of that host that works is never hidden. 0 turns this off.
+- The first failures waiting for their retry (`fail1`, with the stream host) are now saved in `deadch.json`, so a proxy restart no longer forgets them.
+- Tests: `proxy/test/test_4195.py` with a fake stream host (`fakeedge.py`): 12 channels refused with 407 are dead and the run finishes while the account is active; the account turning inactive mid-run stops it after 3 probes; the retry pass skips the retry probe for 37 channels of a host that refused 5+ in a row. `test_4194`, `test_vod_4193`, `test_badtitle` pass.
+
 ## 4.22.0
 TV app 4.22.0 (December 10). nfproxy 4.19.4 (see below).
 - **Dead live channels are hidden.** The app sends the live channel ids the profile can show (not PPV / event slots, which are empty most of the day) to the home proxy at most every 12 h; the proxy checks them one at a time while nothing plays and lists the ones that fail twice at `/chk/dead`. The app reads that list at start and every 3 h (never while playing) and hides those channels everywhere (`itemOK` / `chanOK`: rows, groups, search, My Channels). A channel that works again at the nightly re-check comes back by itself.
