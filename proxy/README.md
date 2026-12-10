@@ -15,7 +15,7 @@ TV (NickFlix 4.10, Settings > Playback > Home buffering proxy: On)
 | **Live** | One upstream reader fills a RAM ring (default 96 MB ≈ 60–90 s HD). A TV that connects gets the last `NF_LEAD` (20) s as an instant burst, so its own buffer is full at once and it plays ~20 s behind live. Provider drop → reconnect with backoff (0.5…10 s) while the TV keeps playing out of the ring. 3 failures in a row on TS → switch upstream to HLS (segments are fed into the same TS stream), and back. TV reconnects to the same channel re-use the running upstream. |
 | **VOD** | Read-ahead download (`NF_VOD_AHEAD_MB`, 192 MB) ahead of the TV; 4.19.1: head/tail probes (AVPlay reads the file header and index on every open/seek) are answered from small pinned copies or one side fetch and never replace the window; upstream drops resume with `Range` at the exact byte; TV seeks inside the window are served locally, seeks outside restart the single upstream. |
 | **1 connection** | Global lock: switching channel / starting a movie closes the old upstream, waits `NF_GAP`, then opens the new one. Idle `NF_IDLE` s after the TV leaves → upstream closed. Nothing is fetched until the TV asks. |
-| **Safety** | Only `/live/`, `/movie/`, `/series/` paths to the fixed `NF_UPSTREAM` host are relayed (not an open proxy). Credentials are part of the TV's request path and are never stored or logged (logs show `/live/*/*/<id>`). |
+| **Safety** | Only `/live/`, `/movie/`, `/series/` paths to the fixed `NF_UPSTREAM` host are relayed (not an open proxy). Credentials are part of the TV's request path and are never written to disk or logged (logs show `/live/*/*/<id>`); 4.19.4: the dead channel checker keeps the account the app sends in RAM only. |
 | **Status** | `GET /health` → `ok`; `GET /status` → JSON (cushion seconds, kbps, drops, mode, clients). |
 
 Stdlib-only Python 3.7+, single file. Memory ≈ ring + VOD read-ahead + ~30 MB.
@@ -46,6 +46,14 @@ NickFlix copies its profiles and settings here as a backup (the TV keeps the pri
 Stored in `NF_BACKUP_DIR` (default `backups/profiles/` next to `nfproxy.py`): `latest.json` + rotated
 `profiles-YYYYmmdd-HHMMSS-mmm.json` (newest `NF_BACKUP_KEEP`=12, plus always the fullest). A default state
 (one profile, no history) is refused over a real backup (409); `nf_account` is never stored.
+
+## Dead live channels (4.19.4)
+The TV app (4.22+) posts the live channel ids it can show to `POST /chk/ids` (with the account, kept in RAM only). While nothing
+plays, the proxy probes them one at a time (a few hundred KB or ~3 s each, connection closed fully, `NF_GAP` + `NF_CHK_GAP` between),
+retries a failure once a minute or more later, and lists channels that failed twice at `GET /chk/dead` (the app hides them).
+Any TV stream request stops a run at once. Nightly (`NF_CHK_NIGHT`, default 1-6 on the NAS clock, after `NF_CHK_QUIET` = 900 s of quiet)
+the dead ones and the `NF_CHK_BUDGET` (1500) oldest-checked channels are re-checked. `GET /chk/status` shows progress and the latest dead
+channels; results are kept in `deadch.json` (ids and times only). `NF_CHK=0` turns it off.
 
 ## Keep-alive / autostart (native QTS)
 `keepalive.sh` starts the proxy only when `/health` does not answer. Run it from cron every 5 minutes:

@@ -5,6 +5,8 @@ import asyncio, os, re, sys, time, json
 RATE = 250_000                      # bytes/s (~2 Mbps)
 DROP_EVERY = float(os.environ.get("DROP_EVERY", "12"))
 TS_FAIL = int(os.environ.get("TS_FAIL", "0"))       # make the first N .ts opens fail (404) to force HLS fallback
+DEAD_IDS = set(int(x) for x in os.environ.get("DEAD_IDS", "").split(",") if x.strip())   # 4.19.4
+MUTE_IDS = set(int(x) for x in os.environ.get("MUTE_IDS", "").split(",") if x.strip())
 STAT = {"cur": 0, "max": 0, "opens": 0, "ts404": 0, "kinds": []}
 SIZE = 40 * 1048576
 T0 = time.time()
@@ -25,6 +27,15 @@ async def handle(r, w):
             s = int(re.search(r"seg_(\d+)", path).group(1)); n0 = int((s * 4 - T0) * RATE / 188)
             data = b"".join(pkt(n0 + i) for i in range(4 * RATE // 188))
             w.write(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
+        elif "player_api.php" in path:   # 4.19.4: account info for the channel checker
+            body = json.dumps({"user_info": {"auth": 1, "status": "Active", "active_cons": "0", "max_connections": "1"}}).encode()
+            w.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+        elif "/live/" in path and re.search(r"/(\d+)\.ts$", path) and int(re.search(r"/(\d+)\.ts$", path).group(1)) in DEAD_IDS:   # 4.19.4: dead channels
+            w.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+        elif "/live/" in path and re.search(r"/(\d+)\.ts$", path) and int(re.search(r"/(\d+)\.ts$", path).group(1)) in MUTE_IDS:   # 4.19.4: answers, then sends nothing
+            w.write(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n\r\n"); await w.drain()
+            try: await asyncio.wait_for(r.read(1), 8)   # until the client closes
+            except Exception: pass
         elif path.endswith(".ts") and "/live/" in path:
             if STAT["ts404"] < TS_FAIL:
                 STAT["ts404"] += 1; w.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); await w.drain(); return

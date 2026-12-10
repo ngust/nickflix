@@ -58,7 +58,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.19.3"
+VERSION = "4.19.4"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -80,6 +80,11 @@ CFG = {
     "client_stall": float(env("NF_CLIENT_STALL", "75")),     # give up on a TV client if no data for this long
     "seek_debounce": float(env("NF_SEEK_DEBOUNCE", "0.3")),    # out-of-window seek while older TV requests are still open: wait this long so a burst of seeks opens the provider once
     "ua": env("NF_UA", ""), "log": env("NF_LOG", "info"),
+    "dead_ttl": float(env("NF_DEAD_TTL", "90")),                # 4.19.4: a title the provider has no file for is answered 502 at once for this long (no provider open per TV retry)
+    "chk": env("NF_CHK", "1") != "0",                            # 4.19.4: dead live channel checker (/chk/*), only while nothing plays
+    "chk_bytes": int(float(env("NF_CHK_KB", "192")) * 1024), "chk_secs": float(env("NF_CHK_SECS", "3")), "chk_gap": float(env("NF_CHK_GAP", "1.2")), "chk_retry": float(env("NF_CHK_RETRY", "60")),
+    "chk_quiet": float(env("NF_CHK_QUIET", "900")),             # nightly re-check only after this many s without any TV stream request
+    "chk_night": env("NF_CHK_NIGHT", "1-6"), "chk_budget": int(env("NF_CHK_BUDGET", "1500")),
     "backup_dir": env("NF_BACKUP_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "backups", "profiles")),
     "backup_keep": int(env("NF_BACKUP_KEEP", "12")), "backup_max": int(env("NF_BACKUP_MAX_MB", "8")) * 1048576,
 }
@@ -566,7 +571,7 @@ async def serve_vod(path, headers, w, r=None):
     try:
         async with GATE:
             V2 = STATE["vod"]
-            if V2 and V2.path == path and V2.err and now() - V2.err_at > 8:   # an earlier failure is old enough: try the provider again
+            if V2 and V2.path == path and V2.err and now() - V2.err_at > (CFG["dead_ttl"] if V2.err.startswith("provider has no stream") else 8):   # an earlier failure is old enough: try the provider again (4.19.4: a title with no file waits NF_DEAD_TTL)
                 V2.close(); STATE["vod"] = None; V2 = None
             if not V2 or V2.path != path or V2.closed:
                 await stop_all("switch to vod " + redact(path))
@@ -583,7 +588,9 @@ async def serve_vod(path, headers, w, r=None):
             elif myseq is None:
                 V2.seq += 1; myseq = V2.seq; V2.active.add(myseq)
             V = V2
-            if not V.near(off) and V.pin_get(off, 1) is None:
+            if V.err and V.err.startswith("provider has no stream"):   # 4.19.4: known-missing title - answer 502 below, never reopen the provider for each TV retry
+                STATS["dead_title_hits"] = STATS.get("dead_title_hits", 0) + 1
+            elif not V.near(off) and V.pin_get(off, 1) is None:
                 z = V.zone(off)
                 if z and V.valuable():
                     await V.detour(off, z)   # probe: keep the window
@@ -939,6 +946,159 @@ async def serve_subs(path, target, w):
         SUBS["last_error"] = err(e); log("subs:", err(e))
         return text_reply(w, 502, b"")
 
+# ---------------------------------------------------------------- 4.19.4 dead live channels (/chk/*)
+# The TV app posts the live channel ids it can show (+ the account, kept in RAM only, never on disk) to POST /chk/ids.
+# While nothing plays, channels are probed one at a time on the single provider connection (a few hundred KB or ~3 s each,
+# closed fully, NF_CHK_GAP between them); a channel that fails twice (second try at least a minute later) is listed in
+# GET /chk/dead, which the app uses to hide it. Nightly (NF_CHK_NIGHT hours, NAS clock) the dead ones and the oldest-checked
+# rest (NF_CHK_BUDGET) are re-checked, so channels come back by themselves. Any TV stream request stops a run at once.
+ACT = {"t": 0.0}
+CHKF = env("NF_CHK_FILE", os.path.join(HERE, "deadch.json"))
+CHK = {"ids": {}, "dead": {}, "ok": {}, "fail1": {}, "ts": 0, "acct": None, "job": None, "state": "idle", "note": "", "done": 0, "todo": 0, "night": 0.0, "runs": 0, "probes": 0, "full": 0}
+def chk_load():
+    try:
+        with open(CHKF, encoding="utf-8") as f: d = json.load(f)
+        CHK["ids"] = {int(k): v for k, v in (d.get("ids") or {}).items()}; CHK["dead"] = {int(k): v for k, v in (d.get("dead") or {}).items()}
+        CHK["ok"] = {int(k): v for k, v in (d.get("ok") or {}).items()}; CHK["ts"] = d.get("ts", 0); CHK["night"] = d.get("night", 0.0); CHK["full"] = d.get("full", 0)
+    except FileNotFoundError: pass
+    except Exception as e: log("chk: could not read", CHKF, err(e))
+def chk_save():
+    d = {"v": 1, "ts": CHK["ts"], "night": CHK["night"], "full": CHK["full"], "ids": {str(k): v for k, v in CHK["ids"].items()}, "dead": {str(k): v for k, v in CHK["dead"].items()}, "ok": {str(k): v for k, v in CHK["ok"].items()}}
+    try:
+        tmp = CHKF + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f: json.dump(d, f, separators=(",", ":"))
+        os.replace(tmp, CHKF)
+    except Exception as e: log("chk: could not save", err(e))
+def chk_busy(quiet): return bool(STATE["live"] or STATE["vod"]) or now() - ACT["t"] < quiet
+def chk_summary():
+    return {"state": CHK["state"], "note": CHK["note"], "ids": len(CHK["ids"]), "dead": len(CHK["dead"]), "checked": len(CHK["ok"]) + len(CHK["dead"]), "done": CHK["done"], "todo": CHK["todo"], "acct": CHK["acct"] is not None, "probes": CHK["probes"], "last_change": CHK["ts"], "full_scan": CHK["full"]}
+async def chk_probe(sid):
+    u, p = CHK["acct"]; t0 = now(); got = 0; first = b""; why = ""
+    up = Upstream()
+    try:
+        await up.open(CFG["upstream"] + "/live/%s/%s/%d.ts" % (urllib.parse.quote(u, safe=""), urllib.parse.quote(p, safe=""), sid), timeout=4)
+        while got < CFG["chk_bytes"] and now() - t0 < CFG["chk_secs"] + 1:
+            d = await up.read(CHUNK, max(0.5, CFG["chk_secs"] + 1 - (now() - t0)))
+            if not d: break
+            if not first: first = d[:1]
+            got += len(d)
+    except asyncio.TimeoutError: why = "timeout"
+    except Exception as e: why = err(e)
+    finally:
+        up.close(); CHK["probes"] += 1
+        OPEN["next"] = max(OPEN["next"], now() + CFG["gap"])   # the provider sees the close before anybody opens again (1 connection)
+    code = 0; m = re.search(r"HTTP (\d+)", why)
+    if m: code = int(m.group(1))
+    ok = got >= 32768
+    if not ok and not why: why = "only %d KB" % (got // 1024) if got else "no data"
+    return ok, why, code, got
+async def chk_account():
+    """one player_api call before a run: account active and the connection free (never probe while another device uses it)"""
+    u, p = CHK["acct"]; up = Upstream()
+    try:
+        async with GATE:
+            await up.open(CFG["upstream"] + "/player_api.php?username=%s&password=%s" % (urllib.parse.quote(u, safe=""), urllib.parse.quote(p, safe="")), timeout=10)
+            body = await up.read_all(1 << 20, 15)
+    except Exception as e: return False, "account check failed: " + err(e)
+    finally: up.close(); OPEN["next"] = max(OPEN["next"], now() + 0.5)
+    try: ui = json.loads(body.decode("utf-8", "replace")).get("user_info") or {}
+    except Exception: return False, "account check: bad answer"
+    if str(ui.get("auth")) != "1" or str(ui.get("status", "")).lower() != "active": return False, "account not active"
+    try:
+        if int(ui.get("active_cons") or 0) >= int(ui.get("max_connections") or 1): return False, "connection in use elsewhere"
+    except ValueError: pass
+    return True, ""
+def chk_night_now():
+    try: a, b = [int(x) for x in CFG["chk_night"].split("-")]
+    except Exception: return False
+    h = time.localtime().tm_hour
+    return a <= h < b if a <= b else (h >= a or h < b)
+async def chk_run(job):
+    ids = [i for i in CHK["ids"] if (job["only"] is None or i in job["only"])]
+    ids = [i for i in ids if max(CHK["ok"].get(i, 0), (CHK["dead"].get(i) or [0])[0]) < job["t0"]]   # not checked yet in this run (a stopped run resumes)
+    ids.sort(key=lambda i: (0 if i in CHK["dead"] else 1, CHK["ok"].get(i, 0)))
+    CHK["state"] = "running"; CHK["todo"] = len(ids) + len(CHK["fail1"]); CHK["done"] = 0; CHK["note"] = job["kind"]
+    ok_c, run_fail, blocked = 0, 0, 0
+    q = list(ids); last_save = now()
+    while q or CHK["fail1"]:
+        if not q:   # second pass: channels that failed once, at least a minute after their first try
+            due = [i for i, t in CHK["fail1"].items() if time.time() - t >= CFG["chk_retry"]]
+            if not due:
+                await asyncio.sleep(2)
+                if chk_busy(job["quiet"]) or job is not CHK["job"]: break
+                continue
+            q = due
+        sid = q.pop(0)
+        if chk_busy(job["quiet"]) or job is not CHK["job"]: q.insert(0, sid); CHK["state"] = "paused"; CHK["note"] = "stopped: the TV is using the proxy"; log("chk: paused (TV active)"); break
+        async with GATE:
+            if chk_busy(job["quiet"]): q.insert(0, sid); CHK["state"] = "paused"; CHK["note"] = "stopped: the TV is using the proxy"; break
+            ok, why, code, got = await chk_probe(sid)
+        t = int(time.time()); CHK["done"] += 1
+        if ok:
+            ok_c += 1; run_fail = 0; blocked = 0; CHK["ok"][sid] = t; CHK["fail1"].pop(sid, None)
+            if CHK["dead"].pop(sid, None) is not None: CHK["ts"] = t; log("chk: channel %d is back" % sid)
+        else:
+            run_fail += 1
+            if code in (401, 407, 429, 456, 458, 509) or "max" in why.lower(): blocked += 1
+            if sid in CHK["fail1"]:
+                CHK["fail1"].pop(sid, None); CHK["ok"].pop(sid, None)
+                if sid not in CHK["dead"]: CHK["ts"] = t
+                CHK["dead"][sid] = [t, why[:60]]
+            else: CHK["fail1"][sid] = t; CHK["todo"] += 1
+        if blocked >= 3 or run_fail >= 40:
+            CHK["state"] = "stopped"; CHK["note"] = "stopped: provider refused %d in a row (%s) - not retrying until the next run" % (run_fail, why[:60]); log("chk:", CHK["note"]); CHK["job"] = None; break
+        if now() - last_save > 30: chk_save(); last_save = now()
+        await asyncio.sleep(CFG["chk_gap"])
+    else:
+        CHK["state"] = "idle"; CHK["note"] = "%s run finished" % job["kind"]; CHK["job"] = None; CHK["runs"] += 1
+        if job["kind"] == "full": CHK["full"] = int(time.time())
+        log("chk: %s run finished, %d channels, %d dead" % (job["kind"], len(CHK["ids"]), len(CHK["dead"])))
+    chk_save()
+async def chk_loop():
+    while True:
+        await asyncio.sleep(5)
+        try:
+            if not CHK["acct"] or not CHK["ids"] or not CFG["upstream"]: continue
+            j = CHK["job"]
+            if j is None and chk_night_now() and time.time() - CHK["night"] > 18 * 3600 and not chk_busy(CFG["chk_quiet"]):
+                only = set(list(CHK["dead"]) + sorted((i for i in CHK["ids"] if i not in CHK["dead"]), key=lambda i: CHK["ok"].get(i, 0))[:CFG["chk_budget"]])
+                if not CHK["full"]: only = None   # never fully checked: check everything
+                j = CHK["job"] = {"kind": "full" if only is None else "nightly", "t0": time.time(), "only": only, "quiet": CFG["chk_quiet"]}; CHK["night"] = time.time()
+            if j is None or chk_busy(j["quiet"]): continue
+            if j.get("acct_ok", 0) < time.time() - 600:
+                good, why = await chk_account()
+                if not good: CHK["state"] = "waiting"; CHK["note"] = why; await asyncio.sleep(120); continue
+                j["acct_ok"] = time.time()
+            await chk_run(j)
+        except asyncio.CancelledError: raise
+        except Exception as e: log("chk loop error:", err(e)); await asyncio.sleep(30)
+async def serve_chk(meth, path, headers, r, w):
+    if meth == "OPTIONS": w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
+    if path == "/chk/dead" and meth == "GET":
+        return reply(w, 200, {"ok": True, "v": 1, "ts": CHK["ts"], "full": CHK["full"], "dead": sorted(CHK["dead"]), "chk": chk_summary()})
+    if path == "/chk/status" and meth == "GET":
+        ex = sorted(CHK["dead"].items(), key=lambda kv: -kv[1][0])[:40]
+        return reply(w, 200, {"ok": True, "chk": chk_summary(), "job": None if not CHK["job"] else {k: v for k, v in CHK["job"].items() if k != "only"}, "dead_examples": [[k] + v for k, v in ex], "fail_once": len(CHK["fail1"])})
+    if path == "/chk/ids" and meth in ("POST", "PUT"):
+        n = int(headers.get("content-length") or 0)
+        if n <= 0 or n > (2 << 20): return reply(w, 413, {"ok": False})
+        try: d = json.loads((await asyncio.wait_for(r.readexactly(n), 30)).decode("utf-8"))
+        except Exception: return reply(w, 400, {"ok": False})
+        t = int(time.time()); add = 0
+        for i in d.get("ids") or []:
+            try: i = int(i)
+            except (TypeError, ValueError): continue
+            if i not in CHK["ids"]: add += 1
+            CHK["ids"][i] = t
+        for i in [i for i, v in CHK["ids"].items() if t - v > 14 * 86400]:   # not shown by any profile for two weeks
+            CHK["ids"].pop(i, None); CHK["ok"].pop(i, None); CHK["dead"].pop(i, None)
+        if d.get("u") and d.get("p"): CHK["acct"] = (str(d["u"]), str(d["p"]))   # RAM only
+        if d.get("scan") and CHK["job"] is None:
+            CHK["job"] = {"kind": "full", "t0": time.time(), "only": None, "quiet": float(d.get("quiet") or 60)}; CHK["fail1"] = {}
+        if add: chk_save()
+        return reply(w, 200, {"ok": True, "added": add, "ids": len(CHK["ids"]), "chk": chk_summary()})
+    return reply(w, 404, {"ok": False})
+
 # ---------------------------------------------------------------- HTTP front
 async def handle(r, w):
     tune(w)
@@ -970,12 +1130,15 @@ async def handle(r, w):
         if path.startswith("/subs/"):
             if meth == "OPTIONS": w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
             await serve_subs(path, target, w); return
+        if path.startswith("/chk/"):
+            await serve_chk(meth, path, headers, r, w); return
         if path.startswith("/backup/") or path == "/backup":
             await serve_backup(meth, target, headers, r, w); return
         if meth == "OPTIONS":
             w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
         if meth not in ("GET", "HEAD") or not CFG["upstream"] or not re.match(r"^/(live|movie|series)/[^/]+/[^/]+/[\w.-]+$", path):
             w.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
+        ACT["t"] = now()   # 4.19.4: any TV stream request stops the channel checker at once
         if path.startswith("/live/"): await serve_live(path, w)
         else: await serve_vod(path, headers, w, r)
     except Exception as e:
@@ -993,6 +1156,8 @@ def status():
         BKC["v"] = {"version": "4.12", "copies": len(bk_files()), "latest_ts": lm.get("ts"), "latest_profiles": lm.get("profiles"), "latest_default": lm.get("default")}; BKC["t"] = now()
     s["backup"] = BKC["v"]
     s["version"] = VERSION; s["rss_mb"] = rss_mb()
+    try: s["chk"] = chk_summary()
+    except Exception: pass
     try: s["subs"] = {"enabled": bool(subs_key()), "downloads": SUBS["downloads"], "remaining": SUBS["remaining"]}
     except Exception: pass
     if L: s["live"] = {"stream": redact(L.key), "mode": L.mode, "clients": L.clients, "cushion_s": round(L.behind(), 1), "ring_s": round(L.ring.secs(), 1), "kbps": int(L.ring.rate * 8 / 1000), "drops": L.drops, "reconnects": L.reconnects, "since_data_s": round(now() - L.ring.last_data, 1), "send_mbps": round(L.send_rate * 8 / 1e6, 2)}
@@ -1054,6 +1219,7 @@ async def main():
     log("nfproxy", VERSION, "listening on %s:%d  lead=%ss ring=%sMB vod_ahead=%sMB prefer=%s" % (CFG["listen"], CFG["port"], CFG["lead"], CFG["ring_mb"], CFG["vod_ahead_mb"], CFG["prefer"]))
     asyncio.ensure_future(reaper())
     asyncio.ensure_future(lagmon())
+    if CFG["chk"]: chk_load(); asyncio.ensure_future(chk_loop())
     async with srv: await srv.serve_forever()
 
 if __name__ == "__main__":
