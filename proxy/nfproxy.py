@@ -45,6 +45,18 @@ Idle:  upstream closes NF_IDLE seconds after the last TV client leaves (NF_VOD_I
        open/close lines (served MB, longest wait, longest send block) in the log; a title whose provider host keeps failing is
        retried less aggressively and (NF_ALT_UPSTREAMS) on other provider hosts; live waits for a small start cushion (NF_LIVE_MIN_MB).
 
+4.20.0: the proxy is the buffer. VOD is spooled to disk (NF_SPOOL_DIR, default <this dir>/spool): the single provider connection
+       keeps reading at full speed up to NF_SPOOL_MB (4096) ahead of the TV, RAM only keeps the newest NF_SPOOL_RAM_MB as a hot cache
+       (the OS page cache does the rest). Jumps into bytes already on disk are served from the spool without a provider reopen, and
+       a title's spool is kept NF_SPOOL_KEEP_H (6) hours for resume; all spools together are capped at NF_SPOOL_CAP_MB (20480),
+       oldest first. A disk error or a full disk turns the spool off and the title continues from RAM as before (4.19.x).
+       Provider outages are retried for NF_OUTAGE_S (900 s) instead of giving up after 30 failures. /status vod has state
+       (filling | full | paced | outage | missing), ahead_s, stored_mb, ratio (provider speed / playback speed), target_s, eta_s.
+       A title the provider has no file for is answered 404 with "X-NF-Missing: 1" (and listed in /status missing).
+       Live: the checker counts a stream that ends within NF_CHK_SECS as dead, and a channel whose stream ends within
+       NF_LIVE_EARLY_S (8) seconds NF_LIVE_LEARN_N (3) times in 10 minutes while someone watches is learned as dead.
+       The per-burst "TV was not reading" lines are folded into one summary line per minute.
+
 GET /health -> ok        GET /status -> JSON (no credentials)
 
 4.12 profile backup (NickFlix keeps its own copy on the TV; this is the off-TV backup):
@@ -58,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.19.5"
+VERSION = "4.20.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -88,6 +100,9 @@ CFG = {
     "chk_refuse_check": int(env("NF_CHK_REFUSE_CHECK", "3")),   # 4.19.5: after this many refusals in a row, one account-status call (stop only if the account is not active)
     "chk_host_dead": int(env("NF_CHK_HOST_DEAD", "5")),         # 4.19.5: this many refusals in a row from one stream host = on the retry pass its channels are marked refused without the retry probe (0 = off)
     "backup_dir": env("NF_BACKUP_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "backups", "profiles")),
+    "outage_s": float(env("NF_OUTAGE_S", "900")),               # 4.20.0: keep retrying a failing provider this long (was: give up after 30 failures)
+    "target_s": float(env("NF_TARGET_S", "180")),               # 4.20.0: cushion (seconds of playback) the proxy aims for; /status eta_s is the time to reach it
+    "live_early_s": float(env("NF_LIVE_EARLY_S", "8")), "live_learn_n": int(env("NF_LIVE_LEARN_N", "3")),   # 4.20.0: live stream ending this fast this often while watched = dead
     "backup_keep": int(env("NF_BACKUP_KEEP", "12")), "backup_max": int(env("NF_BACKUP_MAX_MB", "8")) * 1048576,
 }
 CHUNK = 128 * 1024
@@ -272,6 +287,7 @@ class Live:
     async def run(self):
         backoff = [0.2, 0.5, 1, 2, 3, 5, 8]
         while not self.closed:
+            self.t_open = now()
             try:
                 if self.mode == "hls": await self.run_hls()
                 else: await self.run_ts()
@@ -282,6 +298,7 @@ class Live:
                 if self.closed: break
                 self.fails += 1; self.drops += 1; self.reconnects += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "live %s: %s" % (self.mode, err(e))
                 pdiag("live", redact(self.path), self.mode, "drop:", err(e), "| behind %.1fs ring %.1fs clients %d" % (self.behind(), self.ring.secs(), self.clients))
+                live_learn(self, now() - self.t_open)
                 if self.fails % 3 == 0:   # 3 failures in a row on one format -> try the other
                     self.mode = "hls" if self.mode == "ts" else "ts"; STATS["hls_fallbacks"] += self.mode == "hls"
                     log("live switch upstream format ->", self.mode)
@@ -295,7 +312,7 @@ class Live:
             d = await self.up.read(CHUNK, CFG["up_timeout"])
             if not d: return
             self.ring.add(d); got += len(d)
-            if got > 256 << 10: self.fails = 0   # real data flowed: a later drop is a network drop, not a bad format
+            if got > 256 << 10 and now() - self.t_open > CFG["live_early_s"]: self.fails = 0; LEARN.pop(int((re.search(r"/(\d+)$", self.key) or [0, 0])[1] or 0), None)   # real data flowed: a later drop is a network drop, not a bad format
     async def run_hls(self):
         url = self.urls()[1]; seen = set(); first = True
         while not self.closed:
@@ -326,6 +343,19 @@ class Live:
         self.ring.buf.reset(self.ring.buf.end)   # 4.18.1: release the ring now
 
 STATE = {"live": None, "vod": None}
+LEARN = {}   # 4.20.0: live stream id -> times its stream ended within NF_LIVE_EARLY_S while someone watched
+def live_learn(L, life):
+    m = re.search(r"/(\d+)$", L.key)
+    if not m or not CFG["chk"]: return
+    sid = int(m.group(1)); t = time.time()
+    if life >= CFG["live_early_s"] or L.clients <= 0: return
+    LEARN[sid] = [x for x in LEARN.get(sid, []) if t - x < 600] + [t]
+    if len(LEARN[sid]) >= CFG["live_learn_n"]:
+        LEARN.pop(sid, None)
+        if sid not in CHK["dead"]:
+            chk_dead_mark(sid, int(t), "ends within %ds while watching" % CFG["live_early_s"]); chk_save()
+            STATS["live_learned_dead"] = STATS.get("live_learned_dead", 0) + 1
+            pdiag("live channel %d ends within seconds again and again: listed as dead (the nightly check brings it back if it recovers)" % sid)
 
 async def stop_all(reason):
     """close whatever upstream is open and wait NF_GAP so a 1-connection provider releases the slot"""
@@ -389,25 +419,188 @@ HEAD_Z = 16 * MB    # 4.19.2: 16 MB (was 8) - the TV sometimes reads the head ri
 TAIL_Z = 4 * MB
 PINCACHE = {}   # 4.19.2: head/tail probe copies of the last title, kept after its window closes (pause > 20 s, stop and press play again)
 PINCACHE_TTL = 1800
+# ---------------------------------------------------------------- 4.20.0 VOD disk spool
+SPOOL = {"dir": env("NF_SPOOL_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "spool")), "on": env("NF_SPOOL", "1") != "0",
+         "mb": float(env("NF_SPOOL_MB", "4096")), "cap_mb": float(env("NF_SPOOL_CAP_MB", "20480")), "keep_h": float(env("NF_SPOOL_KEEP_H", "6")),
+         "min_free_mb": float(env("NF_SPOOL_MIN_FREE_MB", "10240")), "ram_mb": float(env("NF_SPOOL_RAM_MB", "48")),
+         "ok": None, "err": "", "errors": 0, "evicted": 0, "used_mb": 0.0, "titles": 0, "chk_t": 0.0}
+def rg_add(R, a, b):
+    if b <= a: return R
+    if R and R[-1][0] <= a <= R[-1][1] and b >= R[-1][1]: R[-1][1] = b; return R   # the common case: appending to the newest run
+    out = []
+    for x, y in sorted(R + [[a, b]]):
+        if out and x <= out[-1][1]: out[-1][1] = max(out[-1][1], y)
+        else: out.append([x, y])
+    return out
+def rg_find(R, pos):
+    i = bisect.bisect_right(R, [pos, float("inf")]) - 1
+    if i >= 0 and R[i][0] <= pos < R[i][1]: return R[i]
+    return None
+def rg_cut_before(R, off): return [[max(a, off), b] for a, b in R if b > off]
+def spool_ready():
+    """the spool dir exists, is writable and the disk has room (checked at most every 30 s)"""
+    if not SPOOL["on"]: return False
+    t = now()
+    if SPOOL["ok"] is not None and t - SPOOL["chk_t"] < 30: return SPOOL["ok"]
+    SPOOL["chk_t"] = t
+    try:
+        os.makedirs(SPOOL["dir"], exist_ok=True)
+        st = os.statvfs(SPOOL["dir"]); free = st.f_bavail * st.f_frsize / MB
+        if not os.access(SPOOL["dir"], os.W_OK): raise OSError("spool dir not writable")
+        if free < SPOOL["min_free_mb"]: raise OSError("disk nearly full (%.0f MB free)" % free)
+        SPOOL["ok"] = True
+    except Exception as e:
+        if SPOOL["ok"] is not False: pdiag("spool: off -", err(e))
+        SPOOL["ok"] = False; SPOOL["err"] = err(e)
+    return SPOOL["ok"]
+def spool_files():
+    out = []
+    try:
+        for n in os.listdir(SPOOL["dir"]):
+            if not n.endswith(".dat"): continue
+            p = os.path.join(SPOOL["dir"], n); k = n[:-4]
+            try: st = os.stat(p)
+            except OSError: continue
+            t = st.st_mtime
+            try:
+                with open(os.path.join(SPOOL["dir"], k + ".json"), encoding="utf-8") as f: t = json.load(f).get("t", t)
+            except Exception: pass
+            out.append((t, k, st.st_blocks * 512 / MB))
+    except FileNotFoundError: pass
+    return out
+def spool_rm(k):
+    for ext in (".dat", ".json"):
+        try: os.remove(os.path.join(SPOOL["dir"], k + ext))
+        except OSError: pass
+def spool_evict(keep=""):
+    """drop spools older than NF_SPOOL_KEEP_H, then the oldest until all of them fit NF_SPOOL_CAP_MB (never the playing title)"""
+    fs = spool_files(); tnow = time.time(); total = sum(x[2] for x in fs)
+    for t, k, mb in sorted(fs):
+        if k == keep: continue
+        if tnow - t > SPOOL["keep_h"] * 3600 or total > SPOOL["cap_mb"]:
+            spool_rm(k); total -= mb; SPOOL["evicted"] += 1; log("spool: evicted %s (%.0f MB)" % (k, mb))
+    SPOOL["used_mb"] = round(total, 1); SPOOL["titles"] = len([1 for x in spool_files()])
+    return total
+try:
+    _LIBC.fallocate.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong]
+except Exception: pass
+class Spool:
+    """one title's bytes on disk: a sparse file + the byte ranges it holds (saved next to it, no credentials: the key is a hash of the redacted path)"""
+    def __init__(self, path):
+        self.name = redact(path); self.key = hashlib.sha1(self.name.encode()).hexdigest()[:20]
+        self.dat = os.path.join(SPOOL["dir"], self.key + ".dat"); self.mf = os.path.join(SPOOL["dir"], self.key + ".json")
+        self.R = []; self.size = None; self.ctype = None; self.fd = None; self.bad = False; self.dirty = False; self.saved = 0.0; self.wrote = 0
+        try:
+            with open(self.mf, encoding="utf-8") as f: m = json.load(f)
+            if m.get("name") == self.name and time.time() - m.get("t", 0) < SPOOL["keep_h"] * 3600 and os.path.exists(self.dat):
+                self.R = [list(x) for x in m.get("R", []) if x[1] > x[0]]; self.size = m.get("size"); self.ctype = m.get("ctype")
+        except Exception: pass
+        self.fd = os.open(self.dat, os.O_RDWR | os.O_CREAT, 0o644)
+        if not self.R: os.ftruncate(self.fd, 0)
+    def write(self, off, data):
+        if self.bad: return False
+        try:
+            n = os.pwrite(self.fd, data, off); self.R = rg_add(self.R, off, off + n); self.dirty = True; self.wrote += n
+            if self.wrote > 64 * MB:   # every 64 MB: still room on the disk?
+                self.wrote = 0; SPOOL["chk_t"] = 0
+                if not spool_ready(): raise OSError(SPOOL["err"] or "spool not ready")
+            return True
+        except OSError as e: self.fail(e); return False
+    def read(self, pos, n):
+        if self.bad: return b""
+        r = rg_find(self.R, pos)
+        if not r: return b""
+        try: return os.pread(self.fd, min(n, r[1] - pos), pos)
+        except OSError as e: self.fail(e); return b""
+    def has(self, pos): return not self.bad and rg_find(self.R, pos) is not None
+    def run_end(self, pos): r = rg_find(self.R, pos); return r[1] if r else pos
+    def stored(self): return sum(b - a for a, b in self.R)
+    def reset(self):
+        self.R = []; self.dirty = True
+        try: os.ftruncate(self.fd, 0)
+        except OSError as e: self.fail(e)
+    def drop_before(self, off):
+        """free disk space behind the TV (hole punch; if the file system cannot, the bytes are only forgotten)"""
+        old = self.R; self.R = rg_cut_before(self.R, off); self.dirty = True
+        for a, b in old:
+            e = min(b, off)
+            if e > a:
+                try: _LIBC.fallocate(self.fd, 3, a, e - a)   # FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE
+                except Exception: pass
+    def fail(self, e):
+        if self.bad: return
+        self.bad = True; SPOOL["errors"] += 1; SPOOL["err"] = err(e); SPOOL["ok"] = False; SPOOL["chk_t"] = now()
+        pdiag("spool: disk error, this title continues from RAM:", err(e))
+        try: os.close(self.fd)
+        except Exception: pass
+        self.fd = None; spool_rm(self.key)
+    def save(self, force=False):
+        if self.bad or not self.dirty or (not force and now() - self.saved < 5): return
+        self.saved = now(); self.dirty = False
+        try:
+            tmp = self.mf + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f: json.dump({"v": 1, "name": self.name, "size": self.size, "ctype": self.ctype, "R": self.R, "t": time.time()}, f)
+            os.replace(tmp, self.mf)
+        except OSError as e: self.fail(e)
+    def close(self):
+        self.save(True)
+        if self.fd is not None:
+            try: os.close(self.fd)
+            except OSError: pass
+            self.fd = None
+MISSING = {}   # 4.20.0: redacted path -> time a title was found missing at the provider (for /status and the TV)
+BLKS = {"n": 0, "s": 0.0, "max": 0.0, "t": 0.0}   # 4.20.0: TV read pauses, summarised once a minute
+
 class Vod:
     def __init__(self, path):
         self.path = path; self.url = CFG["upstream"] + path; self.size = None; self.ctype = "video/mp4"
         self.buf = Blocks(0); self.want = 0; self.seq = 0; self.active = set(); self.last_start = 0.0; self.task = None; self.closed = False; self.up = None
         self.ev = asyncio.Event(); self.err = None; self.clients = 0; self.idle_since = now(); self.paused = False
         self.sent = 0; self.got = 0; self.reconnects = 0; self.restarts = 0; self.send_rate = 0.0; self.intake_rate = 0.0; self.cons_rate = 0.0
+        self.sp = None; self.fails = 0; self.fail_t0 = 0.0; self.last_data = 0.0; self.br = 0.0   # 4.20.0
         self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = 0; self.zero = 0; self.detouring = 0
     # 4.18.1: the read-ahead window is fixed 256 KB blocks (Blocks): no big copies (4.17.1) and no heap fragmentation.
+    def sp_on(self): return self.sp is not None and not self.sp.bad
+    def sp_has(self, o): return self.sp_on() and self.sp.has(o)
+    def sp_attach(self):
+        """4.20.0: open (or re-open, for a resume) this title's disk spool"""
+        if not spool_ready(): return
+        try:
+            self.sp = Spool(self.path)
+            if self.sp.size: self.size = self.sp.size; self.ctype = self.sp.ctype or self.ctype
+            spool_evict(self.sp.key)
+            if self.sp.R: pdiag("vod spool: resume with %.0f MB already on disk" % (self.sp.stored() / MB))
+        except Exception as e:
+            SPOOL["errors"] += 1; SPOOL["err"] = err(e); self.sp = None; pdiag("spool: could not open, RAM only:", err(e))
+    def ahead_cap(self): return (SPOOL["mb"] if self.sp_on() else CFG["vod_ahead_mb"]) * MB
     @property
-    def ws(self): return self.buf.start
+    def ws(self):
+        s = self.buf.start
+        if self.sp_on():   # the window starts where the contiguous spooled run that ends at the newest byte starts
+            p = self.buf.end - 1 if self.buf.end > self.buf.start else self.buf.start - 1
+            r = rg_find(self.sp.R, p) if p >= 0 else None
+            if r and r[1] >= self.buf.start: s = min(s, r[0])
+        return s
     @property
     def we(self): return self.buf.end
     def reset(self, off): self.buf.reset(off)
-    def add(self, d): self.buf.add(d)
-    def trim(self, keep): self.buf.drop_before(keep)
-    def get(self, pos, limit=BLK): return self.buf.get(pos, limit)
+    def add(self, d):
+        o = self.buf.end; self.buf.add(d); self.last_data = now()
+        if self.sp is not None and not self.sp.bad:
+            if self.size and self.sp.size != self.size: self.sp.size = self.size; self.sp.ctype = self.ctype
+            self.sp.write(o, d); self.sp.save()
+    def trim(self, keep):
+        if self.sp_on(): keep = max(keep, self.buf.end - int(SPOOL["ram_mb"] * MB))   # 4.20.0: RAM is only the hot cache of the newest bytes
+        self.buf.drop_before(keep)
+    def get(self, pos, limit=BLK):
+        d = self.buf.get(pos, limit)
+        if d: return d
+        if self.sp_on(): return self.sp.read(pos, limit)
+        return b""
     def notify(self): self.ev.set(); self.ev = asyncio.Event()
     def near(self, o):
         """in RAM, or arriving soon (a fresh provider burst of tens of MB/s beats a 1.7 s reopen for a seek a few MB ahead)"""
+        if self.sp_has(o): return True   # 4.20.0: on disk
         if not self.closed and not self.detouring and not self.feeding(): return self.ws <= o < self.we   # 4.19.3: nothing is arriving (idle-closed / probe-only window): nothing is "soon"
         r = self.up_rate if now() - self.up_t < 0.6 else 0.0
         return self.ws <= o <= self.we + 2 * MB + int(max(self.intake_rate, min(r * 1.5, 48 * MB)))
@@ -416,6 +609,7 @@ class Vod:
         hosts = [CFG["upstream"]] + CFG["alts"]; return hosts[self.host % len(hosts)] + self.path
     # ---- 4.19.1: head/tail probe copies. The window (the thing that keeps the TV fed) is never thrown away for a probe.
     def pin_add(self, start, data):
+        if data and self.sp_on() and self.size: self.sp.write(start, data)   # 4.20.0: probe copies also land on disk
         segs = sorted(self.pins + [(start, bytes(data))], key=lambda x: x[0]); out = []
         for s, d in segs:
             if out and s <= out[-1][0] + len(out[-1][1]):
@@ -435,6 +629,7 @@ class Vod:
     def valuable(self): return self.we - self.ws >= 3 * MB   # a real playback window (not just a probe's few KB)
     def harvest(self):
         """copy the head / tail parts of the window into pins before the window moves or is trimmed away"""
+        if self.sp_on(): return   # 4.20.0: the spool already holds them
         ws, we = self.ws, self.we
         if we <= ws: return
         if ws < HEAD_Z and we - ws >= 16384: self.pin_add(ws, self.buf.read(ws, min(we, HEAD_Z) - ws))
@@ -490,10 +685,13 @@ class Vod:
         if self.up: self.up.close(); self.up = None
         self.restarts += 1; STATS["vod_restarts"] += 1; self.last_start = now()
         if had: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.4"))))   # let the provider see the close first (1 connection)
-        self.reset(off); self.want = off; self.err = None; self.cl = {}
+        at = off
+        if self.sp_has(off): at = self.sp.run_end(off)   # 4.20.0: bytes already on disk - the provider continues after them
+        self.reset(at); self.want = off; self.err = None; self.cl = {}
+        if self.size and at >= self.size: self.task = None; self.notify(); return   # the whole rest is on disk: no provider connection
         self.task = asyncio.ensure_future(self.run())
     async def run(self):
-        backoff = [0.2, 0.5, 1, 2, 4, 6, 8]; fails = 0; gotmark = 0; ahead_cap = CFG["vod_ahead_mb"] * MB
+        backoff = [0.2, 0.5, 1, 2, 4, 6, 8, 10, 12, 15]; fails = 0; gotmark = 0
         while not self.closed:
             try:
                 if self.size is not None and self.we >= self.size: return
@@ -507,10 +705,13 @@ class Vod:
                     if self.we != 0: raise IOError("provider ignores Range")
                     nsz = int(h["content-length"])
                 if nsz is not None:
-                    if self.size is not None and nsz != self.size: self.pins = []   # 4.19.2: cached probe copies belong to a different file
+                    if self.size is not None and nsz != self.size:
+                        self.pins = []   # 4.19.2: cached probe copies belong to a different file
+                        if self.sp_on(): self.sp.reset(); pdiag("vod spool: provider file changed size, spool cleared")
                     self.size = nsz
+                skip = None
                 while not self.closed:
-                    ahead = self.we - self.want
+                    ahead = self.we - self.want; ahead_cap = self.ahead_cap()
                     if ahead > ahead_cap:   # far enough ahead: let TCP backpressure hold the provider
                         await asyncio.sleep(0.1); continue
                     d = await self.up.read(CHUNK, CFG["up_timeout"] if ahead >= 32 * MB else min(6.0, CFG["up_timeout"]))   # 4.19.1: thin window -> do not sit 12 s on a stuck provider connection
@@ -519,24 +720,35 @@ class Vod:
                     t_ = now()
                     if self.up_t == 0 or t_ - self.up_t > 2: self.up_t = t_; self.up_b = self.we - len(d); self.up_rate = 0.0   # new burst
                     elif t_ - self.up_t >= 0.4: self.up_rate = (self.we - self.up_b) / (t_ - self.up_t); self.up_t = t_; self.up_b = self.we
-                    if self.got - gotmark > 1 << 20: fails = 0; gotmark = self.got; self.zero = 0
+                    if self.got - gotmark > 1 << 20: fails = 0; gotmark = self.got; self.zero = 0; self.fails = 0
+                    if self.sp_on() and self.sp.has(self.we) and (self.size is None or self.we < self.size):   # 4.20.0: reached bytes that are on disk already: jump over them
+                        skip = self.sp.run_end(self.we); self.notify(); break
                     if not self.head_done and self.ws == 0 and self.we >= HEAD_Z: self.harvest(); self.head_done = True   # keep the file header before it is trimmed
                     self.trim(self.want - int(CFG["vod_back_mb"] * MB))   # drop what the TV has already played (keep NF_VOD_BACK_MB for reconnects / small seeks back)
                     self.notify()
                 self.up.close(); self.up = None
+                if skip is not None:
+                    if self.size is not None and skip >= self.size: self.buf.reset(skip); self.notify(); return
+                    self.buf.reset(skip); continue
                 if self.size is not None and self.we >= self.size: self.notify(); return
                 raise IOError("upstream ended early")
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 if self.closed: return
-                fails += 1; self.reconnects += 1; STATS["vod_resumes"] += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "vod: %s" % err(e)
+                fails += 1; self.fails = fails; self.reconnects += 1
+                if fails == 1: self.fail_t0 = now()
+                STATS["vod_resumes"] += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "vod: %s" % err(e)
                 if self.got - g0 < 65536: self.zero += 1   # this attempt delivered (almost) nothing: refused, timeout, empty or 5-byte body
                 pdiag("vod", redact(self.path), "drop at %.1f MB (ahead %.1f MB, fail %d, host %d):" % (self.we / MB, (self.we - self.want) / MB, fails, self.host % (1 + len(CFG["alts"]))), err(e))
                 if self.up: self.up.close(); self.up = None
-                if fails > 30: self.err = err(e); self.err_at = now(); pdiag("vod gave up after 30 failures"); self.notify(); return
+                if fails > 30 and now() - self.fail_t0 > CFG["outage_s"]: self.err = err(e); self.err_at = now(); pdiag("vod gave up after %d failures in %.0f s" % (fails, now() - self.fail_t0)); self.notify(); return
                 if self.size is None and self.zero >= 3:   # 4.19.1: the provider never gave a real file (200 + a few bytes, empty body): tell the TV at once instead of after 30 s of retries
-                    self.err = "provider has no stream for this title: " + err(e); self.err_at = now(); pdiag("vod", redact(self.path), "unavailable at the provider (no file after 3 tries) - telling the TV"); self.notify(); return
+                    self.err = "provider has no stream for this title: " + err(e); self.err_at = now(); MISSING[redact(self.path)] = time.time(); del_sp = self.sp; self.sp = None
+                    if del_sp is not None:
+                        try: del_sp.close(); spool_rm(del_sp.key)
+                        except Exception: pass
+                    pdiag("vod", redact(self.path), "unavailable at the provider (no file after 3 tries) - telling the TV"); self.notify(); return
                 if CFG["alts"] and self.zero >= 2 and self.zero % 2 == 0:   # 4.19.1: the title's host keeps failing -> try the next provider host
                     self.host += 1; STATS["host_switches"] += 1; pdiag("vod trying provider host #%d" % (self.host % (1 + len(CFG["alts"]))))
                 # 4.19.1: no data at all = provider-side trouble; do not hammer it (every failed open used to come 0.2-8 s apart)
@@ -545,6 +757,9 @@ class Vod:
         self.closed = True
         if self.task: self.task.cancel()
         if self.up: self.up.close()
+        if self.sp is not None:
+            try: self.sp.close()
+            except Exception: pass
         try:
             if self.size and not self.err:
                 self.harvest()
@@ -567,7 +782,7 @@ async def serve_vod(path, headers, w, r=None):
     V = STATE["vod"]; myseq = None
     if V and V.path == path and not V.closed:
         V.seq += 1; myseq = V.seq; V.active.add(myseq)
-        if not V.near(off) and V.pin_get(off, 1) is None and CFG["seek_debounce"] > 0 and len(V.active) > 1:   # only when other TV requests are still open (a seek burst)
+        if not V.near(off) and V.pin_get(off, 1) is None and not V.sp_has(off) and CFG["seek_debounce"] > 0 and len(V.active) > 1:   # only when other TV requests are still open (a seek burst)
             await asyncio.sleep(CFG["seek_debounce"])
             if V.seq != myseq: STATS["seeks_coalesced"] += 1
     try:
@@ -577,14 +792,18 @@ async def serve_vod(path, headers, w, r=None):
                 V2.close(); STATE["vod"] = None; V2 = None
             if not V2 or V2.path != path or V2.closed:
                 await stop_all("switch to vod " + redact(path))
-                V2 = Vod(path); STATE["vod"] = V2
+                V2 = Vod(path); STATE["vod"] = V2; V2.sp_attach()
                 pc = PINCACHE.pop(path, None)
                 if pc and now() - pc[0] < PINCACHE_TTL and pc[2] and off < pc[2]:
                     V2.pins = list(pc[1]); V2.size = pc[2]; V2.ctype = pc[3]
                 if V2.pin_get(off, 1) is not None:   # 4.19.2: the TV is re-reading the header / index of a title we just had: answer from the copies, no provider open until it asks for real data
                     STATS["pin_cache_hits"] = STATS.get("pin_cache_hits", 0) + 1; V2.want = off
+                elif V2.sp_has(off):   # 4.20.0: resume from the disk spool (size known from it); the provider continues after the spooled bytes
+                    STATS["spool_resumes"] = STATS.get("spool_resumes", 0) + 1; V2.pins = []; await V2.start(off)
                 else:
-                    V2.pins = []; V2.size = None; await V2.start(off)
+                    V2.pins = []
+                    if not V2.sp_on() or not V2.sp.R: V2.size = None
+                    await V2.start(off)
                 if V is not None and myseq is not None: V.active.discard(myseq)
                 V2.seq += 1; myseq = V2.seq; V2.active.add(myseq)
             elif myseq is None:
@@ -592,7 +811,7 @@ async def serve_vod(path, headers, w, r=None):
             V = V2
             if V.err and V.err.startswith("provider has no stream"):   # 4.19.4: known-missing title - answer 502 below, never reopen the provider for each TV retry
                 STATS["dead_title_hits"] = STATS.get("dead_title_hits", 0) + 1
-            elif not V.near(off) and V.pin_get(off, 1) is None:
+            elif not V.near(off) and V.pin_get(off, 1) is None and not V.sp_has(off):
                 z = V.zone(off)
                 if z and V.valuable():
                     await V.detour(off, z)   # probe: keep the window
@@ -610,6 +829,9 @@ async def serve_vod(path, headers, w, r=None):
         while V.size is None and V.err is None and now() - t0 < 30:
             try: await asyncio.wait_for(V.ev.wait(), 1)
             except asyncio.TimeoutError: pass
+        if V.err and V.err.startswith("provider has no stream"):   # 4.20.0: unmistakable for the TV app: 404 + X-NF-Missing (and /status missing)
+            cs["why"] = "404 missing"; MISSING[redact(path)] = time.time()
+            w.write(b"HTTP/1.1 404 Not Found\r\nX-NF-Missing: 1\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: X-NF-Missing\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return
         if V.err or V.size is None:
             cs["why"] = "502"; w.write(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return
         if off >= V.size:
@@ -621,15 +843,15 @@ async def serve_vod(path, headers, w, r=None):
         w.write((hdr + "Content-Type: %s\r\nContent-Length: %d\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n" % (V.ctype, n)).encode())
         pos = off; quiet = now(); wait0 = None; nodetour = 0.0
         while pos <= last and not V.closed:
-            if V.ws <= pos < V.we:
+            d = V.get(pos, min(BLK, last + 1 - pos)) if (V.ws <= pos < V.we or V.sp_has(pos)) else b""
+            if d:
                 if wait0 is not None:
                     st = now() - wait0; wait0 = None; cs["starve"] = max(cs["starve"], st)
                     if st > 1.5: pdiag("vod client waited %.1fs for data at %.1f MB (window %.1f-%.1f MB)" % (st, pos / MB, V.ws / MB, V.we / MB))
-                d = V.get(pos, min(BLK, last + 1 - pos))
                 w.write(d); pos += len(d); V.sent += len(d); cs["sent"] += len(d); quiet = now(); V.note(myseq, pos, len(d))
                 t1 = now(); await w.drain(); dd = now() - t1
                 if dd > cs["drain"]: cs["drain"] = dd
-                if dd > 3: pdiag("vod client blocked %.1fs in send at %.1f MB (the TV was not reading)" % (dd, pos / MB))
+                if dd > 3: BLKS["n"] += 1; BLKS["s"] += dd; BLKS["max"] = max(BLKS["max"], dd)   # 4.20.0: summarised once a minute (AVPlay reads in bursts)
                 continue
             pd = V.pin_get(pos, min(BLK, last + 1 - pos))
             if pd is not None:   # head/tail probe copy
@@ -646,6 +868,7 @@ async def serve_vod(path, headers, w, r=None):
                         if STATE["vod"] is V and not V.closed and not V.near(pos) and V.pin_get(pos, 1) is None: await V.detour(pos, z)
                     if V.pin_get(pos, 1) is None: nodetour = now() + 5
                     continue
+                if V.sp_has(pos): continue   # 4.20.0
                 if newest() or (not V.feeding() and not V.detouring):   # 4.19.3: an unfed window is restarted by whichever client is waiting, not only the newest
                     async with GATE:
                         if STATE["vod"] is V and (newest() or not V.feeding()) and not V.near(pos):
@@ -981,9 +1204,11 @@ async def chk_probe(sid):
     up = Upstream(); r0 = STATS["upstream_redirects"]
     try:
         await up.open(CFG["upstream"] + "/live/%s/%s/%d.ts" % (urllib.parse.quote(u, safe=""), urllib.parse.quote(p, safe=""), sid), timeout=4)
-        while got < CFG["chk_bytes"] and now() - t0 < CFG["chk_secs"] + 1:
+        while now() - t0 < CFG["chk_secs"] and got < 8 * MB:   # 4.20.0: the stream must keep going for NF_CHK_SECS (some channels send a burst, then end)
             d = await up.read(CHUNK, max(0.5, CFG["chk_secs"] + 1 - (now() - t0)))
-            if not d: break
+            if not d:
+                if got >= 32768: why = "ended after %.1fs (%d KB)" % (now() - t0, got // 1024)
+                break
             if not first: first = d[:1]
             got += len(d)
     except asyncio.TimeoutError: why = "timeout"
@@ -993,7 +1218,7 @@ async def chk_probe(sid):
         OPEN["next"] = max(OPEN["next"], now() + CFG["gap"])   # the provider sees the close before anybody opens again (1 connection)
     code = 0; m = re.search(r"HTTP (\d+)", why)
     if m: code = int(m.group(1))
-    ok = got >= 32768
+    ok = got >= 32768 and not why
     if not ok and not why: why = "only %d KB" % (got // 1024) if got else "no data"
     return ok, why, code, got, up.host, STATS["upstream_redirects"] - r0
 REFUSE = (401, 403, 407, 451)   # 4.19.5: a channel's stream host refusing = the channel is unavailable (Nick, Dec 10)
@@ -1157,6 +1382,15 @@ async def handle(r, w):
                 if "stall" in body or "error" in body: log("tv-diag:", body[:200])
                 return reply(w, 200, {"ok": True})
             return reply(w, 200, {"ok": True, "events": DIAG[-300:]})
+        if path == "/vod/hold":   # 4.20.0: the TV app waits for a cushion (outage / reserve build): keep the title open and filling for up to 120 s per call
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(target).query); V = STATE["vod"]
+            try: secs = max(1.0, min(120.0, float((q.get("s") or ["60"])[0])))
+            except ValueError: secs = 60.0
+            if V and not V.closed:
+                V.hold_until = now() + secs; V.idle_since = now()
+                if not V.feeding() and not V.err and V.size and V.we < V.size: V.resume_up()
+            sv = status().get("vod")
+            return reply(w, 200, {"ok": True, "held": bool(V and not V.closed), "vod": sv})
         if path.startswith("/subs/"):
             if meth == "OPTIONS": w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
             await serve_subs(path, target, w); return
@@ -1177,6 +1411,26 @@ async def handle(r, w):
         try: w.close()
         except Exception: pass
 
+def vod_state(V, ahead):
+    """4.20.0: what the proxy is doing for the TV, in one word, plus the numbers the app's loaders show"""
+    br = V.br; cap = V.ahead_cap(); t = now()
+    if V.err and V.err.startswith("provider has no stream"): st = "missing"
+    elif V.size and V.we >= V.size: st = "full"
+    elif ahead >= cap - 2 * MB: st = "full"
+    elif V.fails >= 2 and t - V.last_data > 4: st = "outage"
+    elif br > 20000 and V.intake_rate > 0 and V.intake_rate < 1.3 * br and t - V.last_start > 20: st = "paced"
+    else: st = "filling"
+    ahead_s = round(ahead / br, 1) if br > 20000 else None
+    ratio = round(V.intake_rate / br, 2) if br > 20000 else None
+    eta = None
+    if br > 20000 and ahead_s is not None and ahead_s < CFG["target_s"]:
+        gain = V.intake_rate - br
+        if gain > 1000: eta = round((CFG["target_s"] * br - ahead) / gain)
+        if V.size and V.we >= V.size: eta = 0
+    elif ahead_s is not None: eta = 0
+    stored = V.sp.stored() if V.sp_on() else max(0, V.we - V.ws)
+    return {"state": st, "ahead_s": ahead_s, "stored_mb": round(stored / MB, 1), "ratio": ratio, "bitrate_mbps": round(br * 8 / 1e6, 2) if br else None,
+            "target_s": CFG["target_s"], "eta_s": eta, "spool": V.sp_on(), "outage_s": round(t - V.fail_t0) if st == "outage" else 0, "missing": st == "missing"}
 def status():
     L, V = STATE["live"], STATE["vod"]
     s = dict(STATS); s["uptime_s"] = int(time.time() - s.pop("started")); s["upstream_set"] = bool(CFG["upstream"])
@@ -1198,7 +1452,10 @@ def status():
                     "send_mbps": round(V.send_rate * 8 / 1e6, 2), "intake_mbps": round(V.intake_rate * 8 / 1e6, 2), "cushion_s": round(ahead / V.cons_rate, 1) if V.cons_rate > 20000 else None,
                     "play_mbps": round(V.cons_rate * 8 / 1e6, 2), "reconnects": V.reconnects, "restarts": V.restarts, "window_mb": round((V.we - V.ws) / 1048576, 1),
                     "detours": V.detours, "probe_hits": V.pin_hits, "pins_mb": round(sum(len(d) for _, d in V.pins) / 1048576, 1), "host": V.host % (1 + len(CFG["alts"]))}
-    s["config"]["effective"] = {"ring_mb": CFG["ring_mb"], "vod_ahead_mb": CFG["vod_ahead_mb"], "vod_back_mb": CFG["vod_back_mb"], "mem_cap_mb": CFG["mem_cap_mb"], "seek_debounce": CFG["seek_debounce"], "alt_hosts": len(CFG["alts"]), "live_min_mb": round(CFG["live_min"] / 1048576, 1)}
+        s["vod"].update(vod_state(V, ahead))
+    s["spool"] = {"on": SPOOL["on"], "ok": SPOOL["ok"], "used_mb": SPOOL["used_mb"], "cap_mb": SPOOL["cap_mb"], "per_title_mb": SPOOL["mb"], "titles": SPOOL["titles"], "errors": SPOOL["errors"], "err": SPOOL["err"][:120], "evicted": SPOOL["evicted"]}
+    s["missing"] = [k for k, v in MISSING.items() if time.time() - v < 3600][-10:]
+    s["config"]["effective"] = {"ring_mb": CFG["ring_mb"], "vod_ahead_mb": CFG["vod_ahead_mb"], "vod_back_mb": CFG["vod_back_mb"], "mem_cap_mb": CFG["mem_cap_mb"], "seek_debounce": CFG["seek_debounce"], "alt_hosts": len(CFG["alts"]), "live_min_mb": round(CFG["live_min"] / 1048576, 1), "outage_s": CFG["outage_s"], "target_s": CFG["target_s"], "spool_mb": SPOOL["mb"], "spool_cap_mb": SPOOL["cap_mb"]}
     return s
 
 async def lagmon():
@@ -1207,6 +1464,7 @@ async def lagmon():
         LAG["win"].append((now(), lag)); del LAG["win"][:-1200]
 
 TRIM = {"due": 0.0}
+RATE_WIN = float(env("NF_RATE_WIN", "30"))   # seconds over which the TV's playback speed is measured
 async def reaper():
     last = {}   # id(obj) -> (t, sent, got)
     cons = {}   # id(vod) -> (t, pos_want) for the TV's average read speed over ~30 s
@@ -1221,11 +1479,20 @@ async def reaper():
             if X is STATE["vod"]:
                 X.intake_rate = X.intake_rate * 0.7 + ((X.got - pg) / dt) * 0.3
                 w0 = cons.get(k)
-                if w0 is None or t - w0[0] >= 30:
-                    if w0 is not None: X.cons_rate = max(0.0, (X.want - w0[1]) / (t - w0[0]))
+                if w0 is None or t - w0[0] >= RATE_WIN:
+                    if w0 is not None:
+                        X.cons_rate = max(0.0, (X.want - w0[1]) / (t - w0[0]))
+                        if X.cons_rate > 20000: X.br = X.cons_rate if not X.br else X.br * 0.5 + X.cons_rate * 0.5   # 4.20.0: playback speed (kept while paused)
                     cons[k] = (t, X.want)
             last[k] = (t, X.sent, getattr(X, "got", 0))
         if PINCACHE and any(t - v[0] > PINCACHE_TTL for v in PINCACHE.values()): PINCACHE.clear()   # 4.19.2
+        if BLKS["t"] == 0: BLKS["t"] = t
+        if t - BLKS["t"] >= 60:
+            if BLKS["n"]: log("vod TV read pauses in the last %ds: %d, %.0f s in total, longest %.1f s (normal: AVPlay reads in bursts and stops while its buffer is full or paused)" % (t - BLKS["t"], BLKS["n"], BLKS["s"], BLKS["max"]))
+            BLKS.update(n=0, s=0.0, max=0.0, t=t)
+            if SPOOL["on"]:
+                try: spool_evict(STATE["vod"].sp.key if STATE["vod"] and STATE["vod"].sp else "")
+                except Exception: pass
         if TRIM["due"] and t >= TRIM["due"] and not STATE["live"] and not STATE["vod"]:
             TRIM["due"] = 0.0; await asyncio.sleep(0); r0 = rss_mb()
             FREE.clear(); import gc; gc.collect()
@@ -1235,7 +1502,7 @@ async def reaper():
         if len(last) > 8: last = {k: v for k, v in last.items() if k in (id(STATE["live"]), id(STATE["vod"]))}
         for k in ("live", "vod"):
             X = STATE[k]
-            if X and X.clients <= 0 and now() - X.idle_since > (CFG["vod_idle"] if k == "vod" else CFG["idle"]):
+            if X and X.clients <= 0 and now() - X.idle_since > (CFG["vod_idle"] if k == "vod" else CFG["idle"]) and now() > getattr(X, "hold_until", 0):   # 4.20.0: /vod/hold keeps a title filling while the TV waits
                 async with GATE:
                     if STATE[k] is X and X.clients <= 0:
                         X.close(); STATE[k] = None; pdiag(k, "idle %ds, upstream closed" % (CFG["vod_idle"] if k == "vod" else CFG["idle"]))

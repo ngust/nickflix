@@ -20,6 +20,6 @@ def get():
     b = s.recv(4096); return b.split(b"\r\n")[0].decode(), round(time.time() - t, 1)
 try:
     r1 = get(); time.sleep(9); r2 = get(); print(r1, r2, "provider hits", HITS["n"])
-    ok = r1[0].endswith("502 Bad Gateway") and r1[1] < 12 and r2[0].endswith("502 Bad Gateway")
+    ok = r1[0].endswith(("502 Bad Gateway", "404 Not Found")) and r1[1] < 12 and r2[0].endswith(("502 Bad Gateway", "404 Not Found"))
     print("PASS" if ok else "FAIL")
 finally: p.terminate()

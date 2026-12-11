@@ -28,7 +28,7 @@ def tv():
 try:
     first = tv(); h0 = HITS["n"]; retries = [tv() for _ in range(12)]; h1 = HITS["n"]
     res["T1_dead_title"] = dict(first=first, retry_codes=sorted(set(r[0] for r in retries)), retry_max_s=max(r[1] for r in retries), provider_hits_first=h0, provider_hits_after_12_retries=h1,
-                               passed=first[0].endswith("502 Bad Gateway") and all(r[0].endswith("502 Bad Gateway") for r in retries) and h1 == h0 and max(r[1] for r in retries) < 1.0)
+                               passed=first[0].endswith(("502 Bad Gateway", "404 Not Found")) and all(r[0].endswith(("502 Bad Gateway", "404 Not Found")) for r in retries) and h1 == h0 and max(r[1] for r in retries) < 1.0)
 finally: p.terminate(); p.wait()
 # (2)+(3) channel checker against the fake provider
 env = dict(os.environ, DEAD_IDS="3,7", MUTE_IDS="5")
