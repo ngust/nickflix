@@ -1,0 +1,47 @@
+/* 4.23.0 reserve-build display: green phosphor terminal, distinct from the 4.22 loader */
+#nfres{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);z-index:51;margin:0;padding:26px 38px 24px;min-width:900px;
+  font:400 26px/1.38 "NFMono","DejaVu Sans Mono",monospace;color:#b8f5c0;background:rgba(3,12,6,.88);border:1px solid rgba(110,255,150,.30);
+  border-radius:14px;box-shadow:0 0 0 1px rgba(0,0,0,.4),0 12px 60px rgba(0,0,0,.6),inset 0 0 60px rgba(40,255,120,.06);white-space:pre;pointer-events:none;
+  text-shadow:0 0 6px rgba(80,255,140,.35)}
+#nfres.off{display:none}
+#nfres .sp{color:#7dffb0}
+#nfres .hd{color:#ff5f87;font-weight:700}
+#nfres .rb{color:#ffd75f;font-weight:700}
+#nfres .ti{color:#fff}
+#nfres .dim{color:#5f8a6a}
+#nfres .nd{color:#e8f7ea;font-weight:700}
+#nfres .pp{color:#5fffd7}
+#nfres .pw{color:#ff875f}
+#nfres .v{color:#e6ffe9}
+#nfres .eta{color:#ffd75f}
+#nfres .ok{color:#7dffb0}
+#nfres .tk{color:#ffaf3f;text-shadow:0 0 10px rgba(255,175,63,.45)}
+#nfres .pc{color:#ffd75f;font-weight:700}
+#nfres .hx{color:#2f7a45;letter-spacing:1px}
+.nfres-on #osd-status{visibility:hidden}
+/* 4.23.0 episode descriptions */
+.ep .ep-tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.ep .ep-tx .et{flex:none}
+.ep .ep-desc{font-size:22px;line-height:1.32;color:#a9adb8;margin-top:4px;white-space:normal;max-height:58px;overflow:hidden}
+.ep.f .ep-desc{color:#d9dce4}
+#osd-epg.ep-osd{font-size:26px;color:#d0d4dc;max-width:1500px;line-height:1.35;white-space:normal}
+/* 4.23.0 profile stats */
+#profile-inner.pp423{transition:transform .32s cubic-bezier(.2,.8,.2,1)}
+.pp-stop{border:4px solid transparent;border-radius:18px;padding:10px 14px;margin:10px -18px;transition:border-color .2s,background .2s}
+.pp-stop.f{border-color:rgba(255,212,0,.75);background:rgba(255,255,255,.03)}
+.pp-persona{display:flex;align-items:center;gap:26px;background:linear-gradient(100deg,rgba(229,9,20,.32),rgba(255,176,46,.18) 60%,rgba(40,40,60,.2));border-radius:18px;padding:20px 28px}
+.pp-pic{font-size:84px;line-height:1}
+.pp-pt{font-size:46px;font-weight:800;color:#fff}
+.pp-pd{font-size:26px;color:#e8d9c0;margin-top:4px}
+.pp-badges{display:flex;flex-wrap:wrap;gap:18px}
+.pp-badge{width:300px;background:#17171e;border-radius:14px;padding:14px 18px;opacity:.55;filter:grayscale(1)}
+.pp-badge.on{opacity:1;filter:none;background:linear-gradient(160deg,#2a2233,#1b1b24);box-shadow:0 0 0 2px rgba(255,212,0,.35)}
+.pp-bi{font-size:40px}
+.pp-bn{font-size:26px;font-weight:700;margin-top:4px}
+.pp-bm{height:10px;background:#2a2a33;border-radius:5px;overflow:hidden;margin:8px 0 4px}
+.pp-bm div{height:100%;background:linear-gradient(90deg,#ffb02e,#ffd400);transition:width .8s cubic-bezier(.2,.8,.2,1)}
+.pp-bd{font-size:20px;color:#999}
+.pp-fact{font-size:28px;color:#e6e6ee;margin:8px 0}
+.pp-bt div{transition:width .8s cubic-bezier(.2,.8,.2,1)}
+.pp-bt div.g1{background:linear-gradient(90deg,#ff5f87,#ffb02e)}.pp-bt div.g2{background:linear-gradient(90deg,#5fd7ff,#7dffb0)}
+.pp-bt div.g3{background:linear-gradient(90deg,#a07dff,#5fd7ff)}.pp-bt div.g4{background:linear-gradient(90deg,#7dffb0,#ffd75f)}.pp-bt div.g5{background:linear-gradient(90deg,#ff875f,#ff5f87)}

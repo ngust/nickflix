@@ -33,3 +33,5 @@ tests/screenshots/
 proxy/private/
 subs-cache/
 opensubtitles.*
+proxy/spool/
+deadch.json
