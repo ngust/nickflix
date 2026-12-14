@@ -28,6 +28,6 @@ if [ -f "$ROOT/tests/t420.py" ]; then startmock "$OUT/dist/app" "/tmp/nf_fx414";
 if [ -f "$ROOT/tests/t421.py" ]; then startmock "$OUT/dist/app" "/tmp/nf_fx414"; run t421; fi
 if [ -f "$ROOT/tests/t4211.py" ]; then run t4211 "$OUT/dist/app"; fi
 if [ -f "$ROOT/tests/t4201.py" ]; then if [ -n "${NF_REAL_CACHE:-}" ]; then startmock "$OUT/dist/app" "$NF_REAL_CACHE"; fi; run t4201; fi   # real-catalogue test (skipped unless NF_REAL_CACHE is set)
-for t in t422 t423 t424; do if [ -f "$ROOT/tests/$t.py" ]; then stopmock; run $t; fi; done   # these start their own mock
+for t in t422 t423 t424 t4241; do if [ -f "$ROOT/tests/$t.py" ]; then stopmock; run $t; fi; done   # these start their own mock
 stopmock
 printf '%s\n' "${res[@]}" | tee "$OUT/summary.txt"

@@ -197,3 +197,19 @@ body.n4bv #nf-scrub .sc-pzbig{display:none!important}
 #nf-more .mi-cn{font:700 22px/1.25 sans-serif;margin-top:10px}
 #nf-more .mi-cc{font:400 20px/1.25 sans-serif;color:#a9a9b4;margin-top:4px}
 #nf-more .mi-src{font:500 20px/1 sans-serif;color:#6f6f7a;margin-top:10px;white-space:pre}
+
+/* ---- 4.24.1: provider-outage note on the details page, guide rows, buffer-screen tank alignment ---- */
+#details .n5-note{margin:34px 0 18px;max-width:1500px;padding:22px 28px;border-radius:14px;background:rgba(60,40,10,.78);border:3px solid rgba(255,190,80,.55);color:#f3e6cf;font:400 26px/1.45 sans-serif}
+#details .n5-note b{color:#ffcf6a;font-size:30px}
+#details .n5-note .n5-dim{color:#b9a98c;font-size:22px}
+#details .n5-note.n5-soft{padding:12px 22px;font-size:22px;background:rgba(40,40,48,.7);border-color:rgba(255,255,255,.18);color:#c9c9d2}
+#details .n5-rl{margin-bottom:10px}
+#details .n5-retry{font-size:26px;padding:12px 30px;border-radius:40px}
+#details .n5-gh{color:#9fa1ab}
+#details .ep.n5-gep{opacity:.72}
+#details .ep.n5-gep.f{opacity:1}
+#nfbuf .n5tk{position:absolute;left:calc(38px + 62ch)}
+#nfbuf .n5pc{position:absolute;left:calc(38px + 73ch)}
+
+body.n4bv #nf-scrub .n4-desc{visibility:hidden}
+body.n4bv #nfbuf{min-width:1100px}
