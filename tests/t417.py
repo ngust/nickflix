@@ -112,7 +112,7 @@ with sync_playwright() as p:
     # --- I: intro styles ---
     ev('()=>localStorage.removeItem("nf_intro_v")')
     pk = ev('()=>{var out=[],last=null,rep=0;for(var i=0;i<300;i++){var v=introPick();if(v===last)rep++;last=v;out.push(v)}var c={};out.forEach(function(v){c[v]=(c[v]||0)+1});return [rep,c]}')
-    chk('I_shuffle_no_repeat_all_used', pk[0] == 0 and len(pk[1]) == 6, pk)
+    chk('I_shuffle_no_repeat_all_used', pk[0] == 0 and len(pk[1]) == ev('()=>NFI_VARIANTS.length') and len(pk[1]) >= 6, pk)
     ev('()=>localStorage.setItem("nf_intro_style","neon")'); chk('I_pin_style', ev('()=>introPick()') == 'neon'); ev('()=>localStorage.removeItem("nf_intro_style")')
     built = {}
     for v in ['tunnel', 'stripes', 'neon', 'warp', 'glitch', 'embers']:

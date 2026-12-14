@@ -6,6 +6,9 @@
    (original two-hit "ta-dum" + chord bloom + ribbon whoosh); nothing is sampled. Any key skips.
    4.17: six styles share the same "ta-dum" timing (hit 0.38 s, boom 0.80 s, fade 4.1 s) and are shuffled on every
    launch, never the same one twice in a row (last one kept in localStorage nf_intro_v):
+   4.24: five more themes drawn in code (canvas / CSS): matrix (green rain locks into the logo), synthwave (sunset + neon grid),
+   film (projector countdown), boot (ASCII terminal boot, block letters), arcade (8-bit blocks stack into the logo). Each theme
+   has its own length (4.4-5.2 s) and logo "hit"; Settings > App & intro picks Random / one theme / Off and previews each one.
      tunnel (the 4.8 dive)  stripes (light curtain)  neon (sign flickers on)  warp (hyperspace)  glitch (RGB split)
      embers (sparks gather into the logo, then burst). localStorage nf_intro_style = one name pins a style. */
 "use strict";
@@ -14,7 +17,7 @@ function introEnabled() { try { return localStorage.getItem("nf_intro") !== "0";
 function introLog(s) { try { console.log("NFINTRO " + s); localStorage.setItem("nf_intro_last", new Date().toISOString() + " " + s); } catch (e) {} }
 var NFI_COLS = ["#e50914", "#ff3b1f", "#ff6a1a", "#ffb03a", "#ffd27a", "#ff2d6f", "#c21a7a", "#7a2cff", "#3d7bff", "#ff8a3d"];
 function introRand(seed) { var s = seed; return function () { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
-var NFI_VARIANTS = ["tunnel", "stripes", "neon", "warp", "glitch", "embers"];
+var NFI_VARIANTS = ["tunnel", "stripes", "neon", "warp", "glitch", "embers", "matrix", "synthwave", "film", "boot", "arcade"];
 /* shuffle with no immediate repeat; rnd is injectable for tests */
 function introPick(rnd) {
   rnd = rnd || Math.random;
@@ -103,6 +106,152 @@ var INTRO_V = {
     niDiv("ni-ring em-ring", root); niDiv("ni-flash", root); niDiv("ni-vig", root);
   }
 };
+/* ---------- 4.24 themes: matrix, synthwave, film, boot, arcade (canvas / CSS, drawn on the TV, nothing pre-rendered) ----------
+   Each theme has its own length and "hit" moment (when the logo lands); the shared synth "ta-dum" is shifted so its DUM falls on the hit. */
+var NFI_META = {
+  tunnel: { n: "Light tunnel", d: "The classic: the logo slams in, then a dive through ribbons of light" },
+  stripes: { n: "Light curtain", d: "Coloured light bars sweep up and down around the logo" },
+  neon: { n: "Neon sign", d: "A neon sign buzzes and flickers on over a wet floor" },
+  warp: { n: "Warp jump", d: "Hyperspace star streaks, then the logo drops out of warp" },
+  glitch: { n: "Glitch", d: "RGB-split, sliced and jittering like a broken signal" },
+  embers: { n: "Embers", d: "Sparks gather into the logo, then burst" },
+  matrix: { n: "Matrix", d: "Green digital rain locks into NICKFLIX", len: 5.0, hit: 2.2 },
+  synthwave: { n: "Synthwave", d: "Retro sunset, neon grid racing to the horizon", len: 4.8, hit: 1.6 },
+  film: { n: "Film reel", d: "Projector countdown 3-2-1 with grain and flicker", len: 5.0, hit: 2.35 },
+  boot: { n: "ASCII boot", d: "A terminal boots NickFlix, block letters type out", len: 5.2, hit: 3.0 },
+  arcade: { n: "Arcade", d: "8-bit pixel blocks drop and stack into the logo", len: 5.0, hit: 2.3 }
+};
+function introMeta(v) { var m = NFI_META[v] || {}; return { n: m.n || v, d: m.d || "", len: m.len || 4.4, hit: m.hit || 0.8 }; }
+function niCanvas(root, w, h, cls) { var c = document.createElement("canvas"); c.width = w; c.height = h; c.className = "ni-cv" + (cls ? " " + cls : ""); root.appendChild(c); return c; }
+/* drives draw(t) from the moment the intro starts; stops when the intro is removed */
+function niLoop(root, draw) {
+  root._draw = draw;
+  root._start = function () {
+    var t0 = Date.now(), alive = true, raf = window.requestAnimationFrame ? function (f) { window.requestAnimationFrame(f); } : function (f) { setTimeout(f, 16); };
+    root._stop = function () { alive = false; };
+    (function fr() { if (!alive || !root.parentNode) return; try { draw((Date.now() - t0) / 1000); } catch (e) { alive = false; return; } raf(fr); })();
+  };
+}
+/* text mask of the word NICKFLIX on a cols x rows grid, fitted into box [x, y, w, h] (cells) */
+function niMask(cols, rows, box) {
+  var m = new Uint8Array(cols * rows);
+  try {
+    var S = 4, c = document.createElement("canvas"); c.width = cols * S; c.height = rows * S; var g = c.getContext("2d");
+    var fs = box[3] * S / 0.74; g.font = "900 " + Math.round(fs) + "px Arial, Helvetica, sans-serif"; g.textBaseline = "alphabetic"; g.fillStyle = "#fff";
+    var w = g.measureText("NICKFLIX").width || 1; g.setTransform(box[2] * S / w, 0, 0, 1, box[0] * S, 0); g.fillText("NICKFLIX", 0, (box[1] + box[3]) * S);
+    var d = g.getImageData(0, 0, cols * S, rows * S).data, W = cols * S;
+    for (var y = 0; y < rows; y++) for (var x = 0; x < cols; x++) { var n = 0; for (var j = 0; j < S; j++) for (var i = 0; i < S; i++) if (d[((y * S + j) * W + x * S + i) * 4 + 3] > 120) n++; m[y * cols + x] = n >= S * S * 0.45 ? 1 : 0; }
+  } catch (e) {}
+  return m;
+}
+INTRO_V.matrix = function (root) {
+  var W = 960, H = 540, cs = 10, cols = W / cs, rows = H / cs, cv = niCanvas(root, W, H, "mx-cv"), g = cv.getContext("2d");
+  var lk = document.createElement("canvas"); lk.width = W; lk.height = H; var lg = lk.getContext("2d");
+  var CH = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ@#$%&*+=<>:;".split(""), R = introRand(1999);
+  var mask = niMask(cols, rows, [20, 18, 56, 14]), locked = new Uint8Array(cols * rows), heads = [], last = 0, nl = 0;
+  for (var i = 0; i < cols; i++) heads.push({ y: rows * (0.55 - R() * 0.95), sp: 24 + R() * 22 });
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.font = "bold 10px monospace"; g.textBaseline = "top"; lg.font = "bold 10px monospace"; lg.textBaseline = "top";
+  function ch() { return CH[Math.floor(R() * CH.length)]; }
+  function lock(x, y) { var k = y * cols + x; if (locked[k] || !mask[k]) return; locked[k] = 1; nl++; lg.fillStyle = "#9dff9d"; lg.fillText(ch(), x * cs, y * cs); }
+  niDiv("mx-glow", root); niDiv("ni-logo mx-logo", root); niDiv("ni-flash mx-flash", root); niDiv("ni-vig", root);
+  niLoop(root, function (t) {
+    var dt = Math.min(0.06, Math.max(0, t - last)); last = t;
+    g.fillStyle = "rgba(0,0,0,0.13)"; g.fillRect(0, 0, W, H);
+    for (var x = 0; x < cols; x++) {
+      var h = heads[x], y0 = Math.floor(h.y); h.y += h.sp * dt; var y1 = Math.floor(h.y);
+      if (h.y > rows + 12) { h.y = -R() * 14; h.sp = 24 + R() * 22; }
+      for (var y = Math.max(0, y0); y <= y1 && y < rows; y++) {
+        g.fillStyle = y === y1 ? "#e6ffe6" : "#33ff66"; g.fillText(ch(), x * cs, y * cs);
+        if (t > 0.75) lock(x, y);
+      }
+    }
+    if (t > 1.5 && t < 2.2) for (var k = 0; k < cols * rows; k++) if (mask[k] && !locked[k] && R() < 0.06 + (t - 1.5) * 0.25) lock(k % cols, Math.floor(k / cols));
+    if (t >= 2.2) for (var k2 = 0; k2 < cols * rows; k2++) if (mask[k2] && !locked[k2]) lock(k2 % cols, Math.floor(k2 / cols));
+    if (nl && R() < 0.5) { var q = Math.floor(R() * cols * rows); if (locked[q]) { lg.clearRect((q % cols) * cs, Math.floor(q / cols) * cs, cs, cs); lg.fillStyle = "#c8ffc8"; lg.fillText(ch(), (q % cols) * cs, Math.floor(q / cols) * cs); } }
+    g.drawImage(lk, 0, 0);
+  });
+};
+INTRO_V.synthwave = function (root) {
+  niDiv("sw-sky", root); var st = niDiv("sw-stars", root), R = introRand(1985);
+  for (var i = 0; i < 70; i++) niDiv("sw-st", st, "left:" + Math.round(R() * 1920) + "px;top:" + Math.round(R() * 520) + "px;opacity:" + (0.3 + R() * 0.7).toFixed(2) + ";animation-delay:" + (R() * 1.5).toFixed(2) + "s");
+  niDiv("sw-sun", root); niDiv("sw-mtn", root); niDiv("sw-mtn2", root);
+  var fl = niDiv("sw-floor", root); niDiv("sw-grid", fl); niDiv("sw-hz", root);
+  niDiv("ne-glow sw-glow", root); niDiv("ni-logo sw-logo", root); niDiv("ni-logo sw-refl", root); niDiv("sw-scan", root); niDiv("ni-flash", root); niDiv("ni-vig", root);
+};
+INTRO_V.film = function (root) {
+  var W = 960, H = 540, cv = niCanvas(root, W, H, "fl-cv"), g = cv.getContext("2d"), R = introRand(1895), cx = W / 2, cy = H / 2;
+  niDiv("fl-beam", root); niDiv("ni-logo fl-logo", root); niDiv("ni-flash fl-flash", root); niDiv("fl-vig", root);
+  niLoop(root, function (t) {
+    g.clearRect(0, 0, W, H);
+    if (t < 2.2) {
+      var u = Math.max(0, t - 0.05), n = Math.max(1, 3 - Math.floor(u / 0.72)), ph = (u % 0.72) / 0.72, fl = 0.92 + R() * 0.08;
+      g.fillStyle = "rgb(" + Math.round(141 * fl) + "," + Math.round(136 * fl) + "," + Math.round(124 * fl) + ")"; g.fillRect(0, 0, W, H);
+      g.fillStyle = "rgba(60,56,48,0.55)"; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, 700, -Math.PI / 2, -Math.PI / 2 + ph * Math.PI * 2); g.closePath(); g.fill();
+      g.strokeStyle = "#1c1a16"; g.lineWidth = 3; g.beginPath(); g.moveTo(0, cy); g.lineTo(W, cy); g.moveTo(cx, 0); g.lineTo(cx, H); g.stroke();
+      g.strokeStyle = "#f4f0e4"; g.lineWidth = 6; g.beginPath(); g.arc(cx, cy, 190, 0, 7); g.stroke(); g.beginPath(); g.arc(cx, cy, 222, 0, 7); g.stroke();
+      g.fillStyle = "#111"; g.font = "bold 260px Georgia, 'Times New Roman', serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(n), cx, cy + 12);
+      g.fillStyle = "#0b0b0b"; g.fillRect(0, 0, 64, H); g.fillRect(W - 64, 0, 64, H);
+      var off = (t * 700) % 60; g.fillStyle = "#d9d4c4";
+      for (var y = -60 + off; y < H; y += 60) { g.fillRect(18, y, 28, 34); g.fillRect(W - 46, y, 28, 34); }
+    } else if (t < 2.35) { g.fillStyle = t < 2.27 ? "#fffbe8" : "#000"; g.fillRect(0, 0, W, H); }
+    var nd = t < 2.2 ? 70 : 40; g.fillStyle = "rgba(20,18,14,0.75)";
+    for (var i = 0; i < nd; i++) { var s = 1 + R() * 2.5; g.fillRect(R() * W, R() * H, s, s); }
+    if (t >= 2.35) { g.fillStyle = "rgba(255,248,225,0.55)"; for (var j = 0; j < 30; j++) { var s2 = 1 + R() * 2; g.fillRect(R() * W, R() * H, s2, s2); } }
+    if (R() < 0.6) { g.fillStyle = t < 2.2 ? "rgba(25,22,18,0.5)" : "rgba(255,245,220,0.25)"; g.fillRect(R() * W, 0, 1.5, H); }
+  });
+};
+var NFI_FONT5 = { N: ["X   X", "XX  X", "X X X", "X  XX", "X   X"], I: ["XXX", " X ", " X ", " X ", "XXX"], C: [" XXXX", "X    ", "X    ", "X    ", " XXXX"],
+  K: ["X   X", "X  X ", "XXX  ", "X  X ", "X   X"], F: ["XXXXX", "X    ", "XXXX ", "X    ", "X    "], L: ["X    ", "X    ", "X    ", "X    ", "XXXXX"], X: ["X   X", " X X ", "  X  ", " X X ", "X   X"] };
+function niBlockArt(word) {
+  var rows = ["", "", "", "", ""];
+  word.split("").forEach(function (c, i) { var g = NFI_FONT5[c]; for (var r = 0; r < 5; r++) rows[r] += (i ? "  " : "") + g[r].replace(/X/g, "\u2588\u2588").replace(/ /g, "  "); });
+  return rows;
+}
+INTRO_V.boot = function (root) {
+  var scr = niDiv("bt-scr", root), pre = document.createElement("pre"); pre.className = "bt-log"; scr.appendChild(pre);
+  var art = document.createElement("pre"); art.className = "bt-art"; scr.appendChild(art);
+  var pr = niDiv("bt-prompt", root); pr.textContent = "nick@nickflix:~$ play";
+  niDiv("ni-logo bt-logo", root); niDiv("ni-flash bt-flash", root); niDiv("bt-scan", root); niDiv("ni-vig", root);
+  var OK = '<b class="ok">[  OK  ]</b> ', L = [
+    [0.00, '<b class="hd">NICKFLIX BIOS</b> v4.24.0   <i>(c) 2026 ngust.org</i>'],
+    [0.14, 'memory test ..................... <b class="v">65536K OK</b>'],
+    [0.32, OK + 'detecting remote control ........ <b class="v">found</b>'],
+    [0.50, OK + 'mounting /nas/spool ............. <b class="v">ready</b>'],
+    [0.68, OK + 'warming proxy buffer ............ <b class="v">192 MB</b>'],
+    [0.86, OK + 'loading profiles ................ <b class="v">done</b>'],
+    [1.04, OK + 'tuning live channels ............ <b class="v">locked</b>']
+  ], SP = ["\u280B", "\u2819", "\u2839", "\u2838", "\u283C", "\u2834", "\u2826", "\u2827", "\u2807", "\u280F"], A = niBlockArt("NICKFLIX"), last = "", lastA = "";
+  niLoop(root, function (t) {
+    var h = "";
+    for (var i = 0; i < L.length; i++) if (t >= L[i][0]) h += L[i][1] + "\n";
+    if (t >= 1.2) { var p = Math.max(0, Math.min(1, (t - 1.2) / 0.75)), n = Math.round(p * 28), bar = ""; for (var k = 0; k < 28; k++) bar += k < n ? "\u2588" : "\u2591";
+      h += (p < 1 ? '<b class="sp">' + SP[Math.floor(t * 12) % 10] + "</b> " : OK) + 'starting nickflix  <b class="bar">\u2595' + bar + "\u258F</b> " + Math.round(p * 100) + "%\n"; }
+    if (t < 2.05 && Math.floor(t * 4) % 2 === 0) h += "\u2588";
+    if (h !== last) { pre.innerHTML = h; last = h; }
+    var a = "";
+    if (t >= 2.05) { var c = Math.round(Math.min(1, (t - 2.05) / 0.8) * A[0].length); a = A.map(function (r) { return r.slice(0, c); }).join("\n"); }
+    if (a !== lastA) { art.textContent = a; lastA = a; }
+    scr.classList.toggle("bt-two", t >= 2.0);
+  });
+};
+INTRO_V.arcade = function (root) {
+  var W = 960, H = 540, cs = 12, cols = W / cs, rows = H / cs, cv = niCanvas(root, W, H, "ar-cv"), g = cv.getContext("2d"), R = introRand(1981);
+  var mask = niMask(cols, rows, [17, 15, 46, 14]), B = [], stars = [], PAL = ["#ff2a3a", "#ff4a2a", "#ff7a1a", "#ffb01a", "#ffd23a", "#ff5ab0", "#7a5cff", "#3ad0ff"];
+  for (var k = 0; k < cols * rows; k++) if (mask[k]) { var x = k % cols, y = Math.floor(k / cols); B.push({ x: x, y: y, s: 0.12 + (rows - y) / rows * 1.1 + R() * 0.55, c: PAL[Math.min(4, Math.floor(x / cols * 5 + R() * 0.8))] }); }
+  for (var i = 0; i < 90; i++) stars.push([R() * W, R() * H, 0.3 + R() * 1.4]);
+  niDiv("ar-hud", root).innerHTML = "<span>1UP 004240</span><span>HI-SCORE 999990</span><span>CREDIT 01</span>";
+  niDiv("ni-logo ar-logo", root); niDiv("ar-ready", root).textContent = "PLAYER 1  READY"; niDiv("ni-flash ar-flash", root); niDiv("ar-scan", root); niDiv("ni-vig", root);
+  niLoop(root, function (t) {
+    g.fillStyle = "#05030f"; g.fillRect(0, 0, W, H);
+    g.fillStyle = "#cfd8ff"; for (var i = 0; i < stars.length; i++) { var s = stars[i], yy = (s[1] + t * 60 * s[2]) % H; g.fillRect(s[0], yy, s[2] > 1.2 ? 2 : 1, s[2] > 1.2 ? 2 : 1); }
+    for (var j = 0; j < B.length; j++) {
+      var b = B[j], p = (t - b.s) / 0.45; if (p <= 0) continue; if (p > 1) p = 1;
+      var y = b.y * cs - (1 - p) * (1 - p) * (b.y * cs + 40);
+      g.fillStyle = b.c; g.fillRect(b.x * cs, y, cs - 2, cs - 2);
+      if (p === 1 && t > 2.2) { g.fillStyle = "rgba(255,255,255," + Math.max(0, 0.6 - (t - 2.2) * 1.2).toFixed(2) + ")"; g.fillRect(b.x * cs, y, cs - 2, cs - 2); }
+    }
+  });
+};
 /* ---------- sound: synth graph usable by a live AudioContext or an OfflineAudioContext ---------- */
 function introSynth(ctx, out, t0) {
   var sr = ctx.sampleRate;
@@ -167,11 +316,11 @@ function introSynth(ctx, out, t0) {
     o.connect(g); g.connect(rev); g.connect(master); o.start(D0); o.stop(D0 + 1.7);
   });
 }
-function introSound() {
+function introSound(hit) {
   var AC = window.AudioContext || window.webkitAudioContext; if (!AC) { introLog("audio=unsupported"); return; }
   var ctx; try { ctx = new AC(); } catch (e) { introLog("audio=error " + e); return; }
   NFI.ctx = ctx;
-  introSynth(ctx, ctx.destination, ctx.currentTime + 0.05);
+  introSynth(ctx, ctx.destination, ctx.currentTime + 0.05 + Math.max(0, (hit || 0.8) - 0.8));
   var log = function () { introLog("audio=" + ctx.state + " t=" + ctx.currentTime.toFixed(2)); };
   if (ctx.state === "suspended" && ctx.resume) ctx.resume().then(log, log); else log();
   setTimeout(log, 1500);
@@ -188,6 +337,7 @@ function introEnd(skipped) {
   introLog(skipped ? "skipped" : "done");
   if (skipped) introStopSound(); else setTimeout(introStopSound, 1500);
   var el = NFI.el; if (!el) return;
+  try { if (el._stop) el._stop(); } catch (e) {}
   el.classList.add("ni-out"); setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 320);
 }
 function introKey(e) { e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); introEnd(true); }
@@ -196,10 +346,12 @@ function playIntro(opts) {
   if (!opts.force && !introEnabled()) { introLog("disabled"); return; }
   NFI.on = true;
   var v = opts.variant || introPick(); NFI.v = v; introLog("style=" + v);
+  var mt = introMeta(v); NFI.len = mt.len;
   var el = introBuild(v); NFI.el = el; document.body.appendChild(el);
   window.addEventListener("keydown", introKey, true);
-  if (!opts.silent) { try { introSound(); } catch (e) { introLog("audio=error " + e); } }
+  if (!opts.silent) { try { introSound(mt.hit); } catch (e) { introLog("audio=error " + e); } }
   void el.offsetWidth; el.classList.add("ni-go");
-  if (!opts.noEnd) NFI.t.push(setTimeout(function () { introEnd(false); }, NFI.LEN * 1000));
+  try { if (el._start) el._start(); } catch (e) { introLog("theme error " + e); }
+  if (!opts.noEnd) NFI.t.push(setTimeout(function () { introEnd(false); }, mt.len * 1000));
 }
 if (!window.NFI_PREVIEW) playIntro();
