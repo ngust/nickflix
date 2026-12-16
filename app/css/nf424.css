@@ -213,3 +213,8 @@ body.n4bv #nf-scrub .sc-pzbig{display:none!important}
 
 body.n4bv #nf-scrub .n4-desc{visibility:hidden}
 body.n4bv #nfbuf{min-width:1100px}
+
+/* ---- 4.24.2: themed sting before shows (an intro theme fast-forwarded to its logo moment) ---- */
+body.playing #intro.n6-mini{display:block!important;z-index:600;visibility:visible!important}
+#intro.n6-mini.nm-out{opacity:0;transition:opacity .3s}
+
