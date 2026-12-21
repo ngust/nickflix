@@ -2,6 +2,14 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## 4.26.0
+TV app 4.26.0 (2026-12-21). No proxy change (nfproxy 4.20.0). Nick, t259u: "Make 10 new nickflix intro videos and make them randomly show up, extra cool".
+- **Ten new intro themes**, drawn in code on a 1920x1080 canvas (new app/js/nf426_intros.js): Tesla Storm (lightning), Event Horizon (blackhole), Molten Chrome (liquid), Laser Etch (laser), Northern Lights (aurora), Glass Shatter (shatter), Cyberpunk HUD (cyber), Fire Vortex (vortex), Prism Split (prism), Gold Rush (goldrush). They join the 11 existing themes, so there are now 21.
+- The launch intro and the sting before movies / episodes both pick at random from all 21, never the same one twice in a row; a pinned theme (Settings > App & intro > Intro) is still respected. Each new theme is a pure function of time, so the sting (which starts at hit - 0.36 s) lands the logo on the "ta-dum". Settings > App & intro lists all 21 preview rows; the list scrolls with the D-pad as before. The Intro row cycles Random -> 21 themes -> Off.
+- The launch intro now starts on DOMContentLoaded instead of while intro.js loads, so theme files loaded after intro.js are included in the random pick.
+- The ASCII boot theme's "NICKFLIX BIOS" line shows v4.26.0.
+- Tests: new tests/t426_intros.py (52 checks, contact sheet of the 10 new themes). t424 and t4242 updated for 21 themes (t4242 also accepts canvas-only stings, which have one child element). t424, t4242, t4243, t425_mlt and t425_cur pass.
+
 ## 4.25.0
 TV app 4.25.0 (2026-12-21). No proxy change (nfproxy 4.20.0). Combines three updates on top of 4.24.2 (the unreleased 4.24.3 pause-menu work is included here).
 - **Pause menu after a buffer fill clears by itself.** Nick, t253u: "Nickflix still has an issue displaying the pause menu after buffer fill. It should clear on its own." 4.24.2 only re-checked the pause menu while its flag (SC.paused) was set, only trusted avplay.getState() === "PLAYING", skipped everything when P.vod was false, and only re-checked when a reserve build ended. New app/js/nf4243.js hardens this: the check looks at the drawn menu itself (#nf-scrub visible with sc-pz), runs for VOD and non-VOD, treats a clock that keeps moving forward while the state says PAUSED as playing (a real pause freezes the clock), and is re-run when a reserve build ends or hides, when an outage hold reopens the title (n3HoldEnd), when the older pause-and-refill ends (pbRefillEnd), when AVPlay buffering completes, and on playback-time ticks. BACK on a stale drawn menu only dismisses it. A real pause is left alone.

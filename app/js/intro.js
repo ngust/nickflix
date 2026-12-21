@@ -213,7 +213,7 @@ INTRO_V.boot = function (root) {
   var pr = niDiv("bt-prompt", root); pr.textContent = "nick@nickflix:~$ play";
   niDiv("ni-logo bt-logo", root); niDiv("ni-flash bt-flash", root); niDiv("bt-scan", root); niDiv("ni-vig", root);
   var OK = '<b class="ok">[  OK  ]</b> ', L = [
-    [0.00, '<b class="hd">NICKFLIX BIOS</b> v4.25.0   <i>(c) 2026 ngust.org</i>'],
+    [0.00, '<b class="hd">NICKFLIX BIOS</b> v4.26.0   <i>(c) 2026 ngust.org</i>'],
     [0.14, 'memory test ..................... <b class="v">65536K OK</b>'],
     [0.32, OK + 'detecting remote control ........ <b class="v">found</b>'],
     [0.50, OK + 'mounting /nas/spool ............. <b class="v">ready</b>'],
@@ -354,4 +354,5 @@ function playIntro(opts) {
   try { if (el._start) el._start(); } catch (e) { introLog("theme error " + e); }
   if (!opts.noEnd) NFI.t.push(setTimeout(function () { introEnd(false); }, mt.len * 1000));
 }
-if (!window.NFI_PREVIEW) playIntro();
+/* 4.26: start once the whole page (incl. later theme files such as nf426_intros.js) has loaded, so the random pick sees all themes */
+if (!window.NFI_PREVIEW) { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { playIntro(); }); else playIntro(); }

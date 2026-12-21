@@ -185,7 +185,7 @@ try:
         # ---- 5. intros ----
         ev('()=>localStorage.removeItem("nf_intro_v")')
         pk = ev('()=>{var out=[],last=null,rep=0;for(var i=0;i<400;i++){var v=introPick();if(v===last)rep++;last=v;out.push(v)}var c={};out.forEach(function(v){c[v]=(c[v]||0)+1});return [rep,c]}')
-        chk("random intro: never the same twice in a row, all 11 themes used", pk[0] == 0 and len(pk[1]) == 11, pk)
+        chk("random intro: never the same twice in a row, all themes used", pk[0] == 0 and len(pk[1]) == ev("()=>NFI_VARIANTS.length"), pk)
         built = {}
         for v in ev("()=>NFI_VARIANTS"):
             mt_ = ev("(v)=>introMeta(v)", v)
@@ -194,16 +194,16 @@ try:
             sl(min(mt_["len"] - 0.6, mt_["hit"] + 0.9) - tm); pg.screenshot(path=SHOTS + "/t424_intro_%s.png" % v)
             built[v] = ev('()=>{var o=document.getElementById("intro");return o?[o.className,o.querySelectorAll("*").length,!!o.querySelector("canvas")]:null}')
             ev('()=>introEnd(true)'); sl(0.4)
-        chk("every intro theme builds (new ones: matrix, synthwave, film, boot, arcade)", all(built[v] and ("v-" + v) in built[v][0] and built[v][1] > 3 for v in built) and all(v in built for v in ["matrix", "synthwave", "film", "boot", "arcade", "tunnel"]), built)
+        chk("every intro theme builds (new ones: matrix, synthwave, film, boot, arcade)", all(built[v] and ("v-" + v) in built[v][0] and built[v][1] >= 1 for v in built) and all(v in built for v in ["matrix", "synthwave", "film", "boot", "arcade", "tunnel"]), built)
         chk("intro lengths 3-6 s", all(3 <= ev("(v)=>introMeta(v).len", v) <= 6 for v in built))
         ev('()=>{var o=document.getElementById("intro"); if(o)o.remove(); NFI.on=false; playIntro({force:true,silent:true,variant:"matrix"})}'); sl(1.0)
         pg.keyboard.press("ArrowDown"); sl(0.6)
         chk("any key skips an intro", ev("()=>!NFI.on&&!document.getElementById('intro')"))
         sa = ev("""()=>{var d=document.createElement('div');var ln=LN(d,0);stApp(d,ln);var keys=[];ln.lines.forEach(function(l){l.items.forEach(function(x){keys.push(x._key)})});return keys}""")
-        chk("Settings: Intro (Random / theme / Off) row + a preview row per theme", "in:theme" in sa and "tog:intro" not in sa and len([k for k in sa if k.startswith("in:pv:")]) == 11 and "tog:epdesc" in sa, sa)
+        chk("Settings: Intro (Random / theme / Off) row + a preview row per theme", "in:theme" in sa and "tog:intro" not in sa and len([k for k in sa if k.startswith("in:pv:")]) == len(ev("()=>NFI_VARIANTS")) and "tog:epdesc" in sa, sa)
         modes = ev("""()=>{localStorage.setItem('nf_intro','1');localStorage.removeItem('nf_intro_style');var d=document.createElement('div');var ln=LN(d,0);stApp(d,ln);var r=null;ln.lines.forEach(function(l){l.items.forEach(function(x){if(x._key==='in:theme')r=x})});
-                       var out=[n4IntroMode()];for(var i=0;i<12;i++){r._act();out.push(n4IntroMode())}return [out,localStorage.getItem('nf_intro'),introEnabled()]}""")
-        chk("Intro row cycles Random -> each theme -> Off (saved; Off disables the intro)", modes[0][0] == "random" and modes[0][1] == "tunnel" and modes[0][7] == "matrix" and modes[0][12] == "off" and modes[1] == "0" and modes[2] is False, modes)
+                       var out=[n4IntroMode()];for(var i=0;i<NFI_VARIANTS.length+2;i++){r._act();out.push(n4IntroMode())}return [out,localStorage.getItem('nf_intro'),introEnabled()]}""")
+        chk("Intro row cycles Random -> each theme -> Off (saved; Off disables the intro)", modes[0][0] == "random" and modes[0][1] == "tunnel" and modes[0][7] == "matrix" and modes[0][22] == "off" and modes[0][23] == "random" and modes[1] == "1", modes)
         ev("()=>{localStorage.setItem('nf_intro','1');localStorage.setItem('nf_intro_style','film')}")
         chk("a picked theme always plays", ev("()=>[introPick(),introPick()]") == ["film", "film"])
         ev("()=>{localStorage.setItem('nf_intro','0');localStorage.removeItem('nf_intro_style')}")

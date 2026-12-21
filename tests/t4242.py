@@ -127,7 +127,7 @@ try:
         ev("()=>{if(D.open)closeDetails()}"); sl(0.3)
         # ---- 2. rotating sting before shows ----
         pk = ev("()=>{localStorage.removeItem('nf_intro_style');var out=[],rep=0,last=null;for(var i=0;i<400;i++){var v=n6MiniPick();if(v===last)rep++;last=v;out.push(v)}var c={};out.forEach(function(v){c[v]=(c[v]||0)+1});return [rep,Object.keys(c).length]}")
-        chk("sting pick: never the same twice in a row, all 11 themes used", pk == [0, 11], pk)
+        chk("sting pick: never the same twice in a row, all 21 themes used (4.26: 11 + 10 new)", pk == [0, 21], pk)
         ev("()=>localStorage.setItem('nf_intro_style','film')")
         chk("a pinned theme is used for the sting too", ev("()=>[n6MiniPick(),n6MiniPick()]") == ["film", "film"])
         ev("()=>{localStorage.removeItem('nf_intro_style');localStorage.setItem('nf_mini','1')}")
@@ -140,7 +140,7 @@ try:
             seen.append(info); sl(2.2)
             gone = ev("()=>!document.querySelector('#intro.n6-mini')&&!NFM.on")
             ev("()=>closePlayer()"); sl(0.3); ev("()=>{if(D.open)closeDetails()}"); sl(0.3)
-            chk("sting %d shows a themed intro over the starting episode, then goes away" % (i + 1), info and info[1] == "block" and info[2] == "600" and info[3] and info[4] > 2 and gone, info)
+            chk("sting %d shows a themed intro over the starting episode, then goes away" % (i + 1), info and info[1] == "block" and info[2] == "600" and info[3] and info[4] >= 1 and gone, info)
         chk("consecutive stings differ", all(seen[i] and seen[i + 1] and seen[i][0] != seen[i + 1][0] for i in range(3)), [x and x[0] for x in seen])
         chk("launch intro still shuffles without repeats", ev("()=>{localStorage.removeItem('nf_intro_style');var r=0,l=null;for(var i=0;i<200;i++){var v=introPick();if(v===l)r++;l=v}return r}") == 0)
         chk("no page errors", not errs, errs[:3])
