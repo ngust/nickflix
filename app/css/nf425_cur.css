@@ -1,0 +1,11 @@
+/* NickFlix 4.25 - seasonal categories + category search */
+.sline.scur{height:150px}
+.sline.scur .chiptrack{top:64px}
+.schip.on{background:#3a2f10;border-color:#8a7420;color:#FFD400}
+.schip.on.f{border-color:#FFD400}
+.sline.scats{height:300px}
+.sline.scats .track{top:64px}
+.sline.scats .tile-l{font-size:30px;bottom:52px;right:16px;line-height:1.15}
+.sline.scats .tile-s{font-size:21px}
+.cur-head{position:absolute;left:0;top:126px;width:1920px;box-sizing:border-box;padding-top:6px;z-index:5}
+.cur-head{top:120px;height:104px;background:linear-gradient(#0b0b0f 0%,#0b0b0f 78%,rgba(11,11,15,0) 100%);padding-top:10px}
