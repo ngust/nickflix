@@ -1,0 +1,128 @@
+/* NickFlix 4.28.0 - Download ahead UI (nav badge, Downloads page, details status, completion notice) */
+
+/* Keep all 9 top nav tabs crisp and single-row at 1920px */
+#nav{padding:0 56px}
+.nav-logo{height:56px;margin-right:26px}
+#tabs{gap:6px}
+.tab{font-size:26px;padding:8px 15px;white-space:nowrap}
+.dl-nav-badge{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:14px;font-size:20px;font-weight:800;color:#081a0f;background:#3df58b;vertical-align:middle;line-height:1.2}
+.tab.f .dl-nav-badge{background:#FFD400;color:#111}
+
+/* ---------- Downloads main view ---------- */
+#downloads{position:absolute;left:0;top:120px;width:1920px;height:960px;padding:24px 72px 76px 72px;background:#0b0b0f;overflow:hidden;display:flex;flex-direction:column}
+.dl-head{display:flex;align-items:flex-end;justify-content:space-between;gap:32px;padding-bottom:16px;border-bottom:2px solid rgba(255,255,255,.09);flex:none}
+.dl-h-left{min-width:0}
+.dl-h-title{font-size:50px;font-weight:800;letter-spacing:-.5px;color:#fff;line-height:1.05}
+.dl-h-sub{margin-top:8px;font-size:24px;color:#b2b4c2;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.dl-h-dot{color:#555}
+.dl-h-ready{color:#5ef59b;font-weight:700}
+
+.dl-store{width:560px;flex:none;background:#14151d;border:2px solid rgba(255,255,255,.09);border-radius:12px;padding:14px 22px}
+.dl-store-top{display:flex;justify-content:space-between;align-items:baseline;gap:18px;font-size:21px;color:#c8cad6;margin-bottom:10px;white-space:nowrap}
+.dl-store-top b{font-family:"NFMono",monospace;color:#fff;font-size:22px;white-space:nowrap}
+.dl-store-bar{height:10px;border-radius:5px;background:#262836;overflow:hidden}
+.dl-store-fill{height:100%;border-radius:5px;background:linear-gradient(90deg,#2ecc71,#ffb02e);transition:width .3s ease}
+.dl-store-foot{margin-top:8px;font-size:19px;color:#8e91a3;font-family:"NFMono",monospace;display:flex;justify-content:space-between;gap:18px;white-space:nowrap}
+
+.dl-list-wrap{flex:1;overflow:hidden;position:relative;margin-top:16px}
+.dl-list{position:relative;transition:transform .2s ease-out;will-change:transform}
+
+.dl-card{display:flex;align-items:center;gap:22px;background:#14161f;border:3px solid rgba(255,255,255,.08);border-radius:14px;padding:12px 22px;margin-bottom:12px;transition:border-color .15s ease,background .15s ease}
+.dl-card.active-row{background:#1b1e2b;border-color:rgba(255,212,0,.55)}
+.dl-card.st-ready{border-left:7px solid #2ecc71}
+.dl-card.st-downloading{border-left:7px solid #39ff88}
+.dl-card.st-waiting{border-left:7px solid #ffb02e}
+.dl-card.st-queued{border-left:7px solid #6e85b7}
+.dl-card.st-failed{border-left:7px solid #e5484d}
+
+.dl-poster{flex:none;width:72px;height:106px;border-radius:8px;overflow:hidden;background:#222430;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.dl-poster img{width:100%;height:100%;object-fit:cover;display:block}
+.dl-poster .ph{font-size:34px}
+
+.dl-mid{flex:1;min-width:0}
+.dl-title-row{display:flex;align-items:baseline;gap:14px}
+.dl-title{font-size:29px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-sub{font-size:23px;color:#b2b5c4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-meta{margin-top:8px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+
+.dl-pill{display:inline-flex;align-items:center;gap:8px;padding:5px 14px;border-radius:20px;font-size:22px;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+.dl-pill.st-ready{background:rgba(46,204,113,.18);color:#5ef59b;border:2px solid rgba(46,204,113,.6)}
+.dl-pill.st-downloading{background:rgba(16,42,28,.9);color:#5dff9e;border:2px solid rgba(57,255,136,.6);font-family:"NFMono",monospace}
+.dl-pill.st-waiting{background:rgba(255,176,46,.16);color:#ffd17a;border:2px solid rgba(255,176,46,.55)}
+.dl-pill.st-queued{background:rgba(110,133,183,.18);color:#b7c9f2;border:2px solid rgba(110,133,183,.5)}
+.dl-pill.st-failed{background:rgba(229,72,77,.18);color:#ff8f92;border:2px solid rgba(229,72,77,.6)}
+
+.dl-detail{font-size:22px;color:#c2c5d4;font-family:"NFMono",monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-detail.err{font-family:inherit;color:#ff9b9e}
+
+.dl-prog{margin-top:9px;height:8px;border-radius:4px;background:#262938;overflow:hidden;max-width:780px}
+.dl-prog-fill{height:100%;border-radius:5px;transition:width .35s ease}
+.dl-prog-fill.st-downloading{background:linear-gradient(90deg,#1fd66b,#6bffaa)}
+.dl-prog-fill.st-waiting{background:linear-gradient(90deg,#d68d1f,#ffcb6b)}
+.dl-prog-fill.st-queued{background:#6e85b7}
+.dl-prog-fill.st-ready{background:#2ecc71}
+
+.dl-acts{flex:none;display:flex;gap:14px;align-items:center}
+.dl-btn{font-size:25px;font-weight:700;padding:13px 26px;border-radius:10px;background:rgba(110,110,126,.48);color:#fff;border:5px solid transparent;white-space:nowrap}
+.dl-btn.primary{background:#fff;color:#0b0b0f}
+.dl-btn.danger{background:rgba(180,45,50,.48);color:#ffdfe0}
+.dl-btn.f{border-color:#FFD400;outline:4px solid #000;outline-offset:-9px}
+
+.dl-empty{margin-top:120px;text-align:center}
+.dl-empty-ic{font-size:68px;margin-bottom:16px;opacity:.85}
+.dl-empty-t{font-size:38px;font-weight:800;color:#fff;margin-bottom:12px}
+.dl-empty-d{font-size:26px;color:#9ea2b4;max-width:860px;margin:0 auto;line-height:1.45}
+
+.dl-hint{position:absolute;left:72px;right:72px;bottom:20px;font-size:22px;color:#8a8da0;display:flex;justify-content:space-between;align-items:center;border-top:1px solid rgba(255,255,255,.07);padding-top:14px}
+
+/* ---------- Details page download status & episode controls ---------- */
+.dl-det-bar{display:flex;align-items:center;gap:16px;margin:0 0 18px 0;padding:12px 20px;border-radius:12px;max-width:980px;font-size:24px}
+.dl-det-bar.st-ready{background:rgba(46,204,113,.16);border:2px solid rgba(46,204,113,.65);color:#6dffaa}
+.dl-det-bar.st-downloading{background:rgba(12,34,22,.92);border:2px solid rgba(57,255,136,.58);color:#6dffaa}
+.dl-det-bar.st-waiting{background:rgba(255,176,46,.15);border:2px solid rgba(255,176,46,.55);color:#ffd585}
+.dl-det-bar.st-queued{background:rgba(110,133,183,.16);border:2px solid rgba(110,133,183,.5);color:#c3d4f7}
+.dl-det-bar.st-failed{background:rgba(229,72,77,.16);border:2px solid rgba(229,72,77,.6);color:#ff9b9e}
+.dl-det-lbl{font-weight:800;white-space:nowrap}
+.dl-det-info{font-family:"NFMono",monospace;font-size:21px;color:#d6e4dc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-det-prog{flex:1;min-width:140px;max-width:280px;height:8px;border-radius:4px;background:rgba(255,255,255,.15);overflow:hidden}
+.dl-det-prog > div{height:100%;background:#3df58b;border-radius:4px}
+
+.dl-ep-pill{display:inline-flex;align-items:center;padding:3px 11px;border-radius:14px;font-size:19px;font-weight:700;margin-left:auto;margin-right:14px;white-space:nowrap}
+.dl-ep-pill.st-ready{background:rgba(46,204,113,.2);color:#5ef59b;border:2px solid rgba(46,204,113,.6)}
+.dl-ep-pill.st-downloading{background:rgba(16,42,28,.9);color:#5dff9e;border:2px solid rgba(57,255,136,.55);font-family:"NFMono",monospace}
+.dl-ep-pill.st-waiting{background:rgba(255,176,46,.16);color:#ffd17a;border:2px solid rgba(255,176,46,.5)}
+.dl-ep-pill.st-queued{background:rgba(110,133,183,.18);color:#b7c9f2;border:2px solid rgba(110,133,183,.5)}
+.dl-ep-pill.st-failed{background:rgba(229,72,77,.18);color:#ff8f92;border:2px solid rgba(229,72,77,.55)}
+
+/* 4.28.0 visual fix: keep details button rows on one line (4.28 had flex-wrap:wrap, which pushed the rating buttons,
+   Download ahead / Remove download and Back onto a second row on movie details) */
+#details .d-line{flex-wrap:nowrap}
+#details .d-line .ep{flex:1;min-width:0}
+.dl-ep-btn{flex:none;min-width:176px;justify-content:center;margin-left:14px;padding:12px 20px;border-radius:10px;background:#222430;color:#e6e8f0;font-size:22px;font-weight:700;border:5px solid transparent;white-space:nowrap;display:flex;align-items:center}
+.dl-ep-btn.ready{background:rgba(46,204,113,.16);color:#75ffae}
+.dl-ep-btn.f{border-color:#FFD400;background:#2f3242;color:#fff}
+
+/* ---------- Completion notice (shown only when nothing is playing) ---------- */
+#dl-notice{position:fixed;top:212px;right:72px;z-index:95;max-width:600px;min-width:380px;display:flex;align-items:center;gap:18px;padding:16px 24px;border-radius:16px;
+  background:rgba(12,24,18,.96);border:3px solid #2ecc71;box-shadow:0 14px 40px rgba(0,0,0,.65),0 0 28px rgba(46,204,113,.25);
+  animation:dlPop .28s ease-out both;pointer-events:none}
+@keyframes dlPop{0%{opacity:0;transform:translateY(-16px) scale(.96)}100%{opacity:1;transform:translateY(0) scale(1)}}
+.dl-n-poster{flex:none;width:52px;height:76px;border-radius:6px;overflow:hidden;background:#1b2c22;display:flex;align-items:center;justify-content:center}
+.dl-n-poster img{width:100%;height:100%;object-fit:cover}
+.dl-n-check{width:46px;height:46px;border-radius:50%;background:#2ecc71;color:#081a0f;font-size:28px;font-weight:900;display:flex;align-items:center;justify-content:center;flex:none}
+.dl-n-body{min-width:0}
+.dl-n-title{font-size:28px;font-weight:800;color:#fff;line-height:1.2}
+.dl-n-sub{margin-top:4px;font-size:21px;color:#7df7ae}
+
+/* movie details row fit steps (font stays readable: 28px, then 26px) */
+#details.d424 .d-info>.d-line.dl-fit1{gap:10px}
+#details.d424 .d-info>.d-line.dl-fit1>.btn{padding-left:24px;padding-right:24px}
+#details.d424 .d-info>.d-line.dl-fit2{gap:8px}
+#details.d424 .d-info>.d-line.dl-fit2>.btn{padding-left:18px;padding-right:18px}
+#details.d424 .d-info>.d-line.dl-fit3{gap:8px}
+#details.d424 .d-info>.d-line.dl-fit3>.btn{padding-left:16px;padding-right:16px;font-size:26px}
+/* second action row (only when one row cannot fit): ratings, Download ahead / Remove download, Back */
+#details .d-line.dl-det-actions{margin-top:0}
+/* completion notice: keep "Saved on NAS (4.23 GB) · Open Downloads to play" on one line */
+#dl-notice{max-width:720px}
+.dl-n-sub{white-space:nowrap}

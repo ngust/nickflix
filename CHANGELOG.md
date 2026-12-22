@@ -1,3 +1,11 @@
+## 4.28.0 (nfproxy 4.21.0) — Download ahead
+
+- **Download ahead (movie & episode details).** Add a **Download ahead** button on IPTV movie details pages and next to every episode on series details pages to save titles in full on the NAS before watching. Shows clear live status (`Ready to watch`, `Downloading · % · Mbps`, `Waiting for connection`, `Queued`, or `Failed`) and allows cancelling, removing, or retrying.
+- **Downloads tab & ready badge.** New **Downloads** tab in the main navigation bar with a green ready count badge (e.g. `Downloads (2)`). Lists all queued, waiting, downloading, ready, and failed titles with poster artwork, progress bars, speed/ETA, NAS storage meter, and Play / Cancel / Remove / Retry actions.
+- **Non-interrupting completion notice.** When a download finishes while NickFlix is open and nothing is playing, a brief on-screen card announces `<Title> is ready to watch`. Never interrupts active playback.
+- **Single-connection proxy queue (nfproxy 4.21.0).** New `/dl/*` endpoints (`/dl/list`, `/dl/add`, `/dl/cancel`, `/dl/hello`) download queued titles completely to the NAS spool (even when larger than the 4 GB streaming per-title spool limit) only while no TV stream is active. TV playback preempts background downloads immediately and downloads resume from the saved byte position afterward; the live channel checker yields to download-ahead too. Saved titles are pinned (retained past the 6-hour streaming expiry), persist across proxy restarts in `downloads.json` without storing provider credentials on disk, enforce the total storage cap and free-disk reserve with clear error messages, and play/seek directly from disk with zero provider opens.
+- **Tests.** `proxy/test/test_4210.py` (proxy download-ahead suite) and `tests/t428_dl.py` (Playwright TV UI + proxy end-to-end suite).
+
 # Changelog
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.

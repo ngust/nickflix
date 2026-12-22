@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="css/nf424.css">
 <link rel="stylesheet" href="css/nf425_mlt.css">
 <link rel="stylesheet" href="css/nf425_cur.css">
+<link rel="stylesheet" href="css/nf428_dl.css">
 <script src="$WEBAPIS/webapis/webapis.js"></script>
 </head>
 <body>
@@ -32,6 +33,7 @@
       <div class="tab" data-view="series">Shows</div>
       <div class="tab" data-view="nas">My Media</div>
       <div class="tab" data-view="mylist">My List</div>
+      <div class="tab" data-view="downloads">Downloads<span id="nav-dl-badge" class="dl-nav-badge hidden"></span></div>
       <div class="tab" data-view="search">&#9906; Search</div>
       <div class="tab" data-view="settings">&#9881; Settings</div>
       <div class="tab ptab" data-view="profile"><img id="nav-av" alt=""><span id="nav-name"></span></div>
@@ -70,6 +72,8 @@
     </div>
     <div id="search-results" class="search-right"></div>
   </section>
+
+  <section id="downloads" class="hidden"></section>
 </div>
 
 <section id="settings" class="hidden">
@@ -101,6 +105,7 @@
 <section id="slot" class="hidden"><div id="slot-inner"></div></section>
 
 <div id="toast" class="hidden"></div>
+<div id="dl-notice" class="hidden"></div>
 <script src="js/config.js"></script>
 <script src="js/intro.js"></script>
 <script src="js/nf426_intros.js"></script>
@@ -159,5 +164,6 @@
   <script src="js/nf427_osd.js"></script>
   <script src="js/nf425_mlt.js"></script>
   <script src="js/nf425_cur.js"></script>
+  <script src="js/nf428_dl.js"></script>
 </body>
 </html>

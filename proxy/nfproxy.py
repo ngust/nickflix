@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.20.0"
+VERSION = "4.21.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -104,6 +104,7 @@ CFG = {
     "target_s": float(env("NF_TARGET_S", "180")),               # 4.20.0: cushion (seconds of playback) the proxy aims for; /status eta_s is the time to reach it
     "live_early_s": float(env("NF_LIVE_EARLY_S", "8")), "live_learn_n": int(env("NF_LIVE_LEARN_N", "3")),   # 4.20.0: live stream ending this fast this often while watched = dead
     "backup_keep": int(env("NF_BACKUP_KEEP", "12")), "backup_max": int(env("NF_BACKUP_MAX_MB", "8")) * 1048576,
+    "dl_quiet": float(env("NF_DL_QUIET", "5")),                 # 4.21.0: seconds after TV playback ends before background download resumes
 }
 CHUNK = 128 * 1024
 CFG["vod_back_mb"] = min(CFG["vod_back_mb"], CFG["mem_cap_mb"] / 2); PIN_MB = 20   # head + tail probe copies (HEAD_Z + TAIL_Z)
@@ -342,7 +343,7 @@ class Live:
         if self.up: self.up.close()
         self.ring.buf.reset(self.ring.buf.end)   # 4.18.1: release the ring now
 
-STATE = {"live": None, "vod": None}
+STATE = {"live": None, "vod": None, "dl": None}
 LEARN = {}   # 4.20.0: live stream id -> times its stream ended within NF_LIVE_EARLY_S while someone watched
 def live_learn(L, life):
     m = re.search(r"/(\d+)$", L.key)
@@ -362,6 +363,9 @@ async def stop_all(reason):
     had = False
     if STATE["live"]: STATE["live"].close(); STATE["live"] = None; had = True
     if STATE["vod"]: STATE["vod"].close(); STATE["vod"] = None; had = True
+    if STATE["dl"]:
+        dl_job = STATE["dl"]; STATE["dl"] = None
+        if await dl_stop_job(dl_job, "paused for " + reason): had = True
     if had:
         log("upstream closed:", reason); await asyncio.sleep(CFG["gap"])
 
@@ -455,44 +459,49 @@ def spool_ready():
     return SPOOL["ok"]
 def spool_files():
     out = []
+    pinned_keys = dl_pinned_keys()
     try:
         for n in os.listdir(SPOOL["dir"]):
             if not n.endswith(".dat"): continue
             p = os.path.join(SPOOL["dir"], n); k = n[:-4]
             try: st = os.stat(p)
             except OSError: continue
-            t = st.st_mtime
+            t = st.st_mtime; pin = k in pinned_keys
             try:
-                with open(os.path.join(SPOOL["dir"], k + ".json"), encoding="utf-8") as f: t = json.load(f).get("t", t)
+                with open(os.path.join(SPOOL["dir"], k + ".json"), encoding="utf-8") as f:
+                    m = json.load(f); t = m.get("t", t); pin = pin or bool(m.get("pinned"))
             except Exception: pass
-            out.append((t, k, st.st_blocks * 512 / MB))
+            out.append((t, k, st.st_blocks * 512 / MB, pin))
     except FileNotFoundError: pass
     return out
 def spool_rm(k):
     for ext in (".dat", ".json"):
         try: os.remove(os.path.join(SPOOL["dir"], k + ext))
         except OSError: pass
-def spool_evict(keep=""):
-    """drop spools older than NF_SPOOL_KEEP_H, then the oldest until all of them fit NF_SPOOL_CAP_MB (never the playing title)"""
+def spool_evict(keep="", extra_need_mb=0.0):
+    """drop non-pinned spools older than NF_SPOOL_KEEP_H, then oldest until all fit NF_SPOOL_CAP_MB (never the playing title or download-ahead titles)"""
     fs = spool_files(); tnow = time.time(); total = sum(x[2] for x in fs)
-    for t, k, mb in sorted(fs):
-        if k == keep: continue
-        if tnow - t > SPOOL["keep_h"] * 3600 or total > SPOOL["cap_mb"]:
+    for t, k, mb, pin in sorted(fs):
+        if k == keep or pin: continue
+        if tnow - t > SPOOL["keep_h"] * 3600 or total + extra_need_mb > SPOOL["cap_mb"]:
             spool_rm(k); total -= mb; SPOOL["evicted"] += 1; log("spool: evicted %s (%.0f MB)" % (k, mb))
-    SPOOL["used_mb"] = round(total, 1); SPOOL["titles"] = len([1 for x in spool_files()])
-    return total
+    fs2 = spool_files()
+    SPOOL["used_mb"] = round(sum(x[2] for x in fs2), 1); SPOOL["titles"] = len(fs2)
+    return SPOOL["used_mb"]
 try:
     _LIBC.fallocate.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong]
 except Exception: pass
 class Spool:
     """one title's bytes on disk: a sparse file + the byte ranges it holds (saved next to it, no credentials: the key is a hash of the redacted path)"""
-    def __init__(self, path):
+    def __init__(self, path, pinned=False):
         self.name = redact(path); self.key = hashlib.sha1(self.name.encode()).hexdigest()[:20]
         self.dat = os.path.join(SPOOL["dir"], self.key + ".dat"); self.mf = os.path.join(SPOOL["dir"], self.key + ".json")
         self.R = []; self.size = None; self.ctype = None; self.fd = None; self.bad = False; self.dirty = False; self.saved = 0.0; self.wrote = 0
+        self.pinned = bool(pinned) or (self.key in dl_pinned_keys())
         try:
             with open(self.mf, encoding="utf-8") as f: m = json.load(f)
-            if m.get("name") == self.name and time.time() - m.get("t", 0) < SPOOL["keep_h"] * 3600 and os.path.exists(self.dat):
+            if m.get("pinned"): self.pinned = True
+            if m.get("name") == self.name and (self.pinned or time.time() - m.get("t", 0) < SPOOL["keep_h"] * 3600) and os.path.exists(self.dat):
                 self.R = [list(x) for x in m.get("R", []) if x[1] > x[0]]; self.size = m.get("size"); self.ctype = m.get("ctype")
         except Exception: pass
         self.fd = os.open(self.dat, os.O_RDWR | os.O_CREAT, 0o644)
@@ -539,7 +548,7 @@ class Spool:
         self.saved = now(); self.dirty = False
         try:
             tmp = self.mf + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f: json.dump({"v": 1, "name": self.name, "size": self.size, "ctype": self.ctype, "R": self.R, "t": time.time()}, f)
+            with open(tmp, "w", encoding="utf-8") as f: json.dump({"v": 1, "name": self.name, "size": self.size, "ctype": self.ctype, "R": self.R, "t": time.time(), "pinned": bool(self.pinned)}, f)
             os.replace(tmp, self.mf)
         except OSError as e: self.fail(e)
     def close(self):
@@ -1196,7 +1205,7 @@ def chk_save():
         with open(tmp, "w", encoding="utf-8") as f: json.dump(d, f, separators=(",", ":"))
         os.replace(tmp, CHKF)
     except Exception as e: log("chk: could not save", err(e))
-def chk_busy(quiet): return bool(STATE["live"] or STATE["vod"]) or now() - ACT["t"] < quiet
+def chk_busy(quiet): return bool(STATE["live"] or STATE["vod"] or STATE["dl"] or dl_has_pending()) or now() - ACT["t"] < quiet
 def chk_summary():
     return {"state": CHK["state"], "note": CHK["note"], "ids": len(CHK["ids"]), "dead": len(CHK["dead"]), "checked": len(CHK["ok"]) + len(CHK["dead"]), "done": CHK["done"], "todo": CHK["todo"], "acct": CHK["acct"] is not None, "probes": CHK["probes"], "last_change": CHK["ts"], "full_scan": CHK["full"]}
 async def chk_probe(sid):
@@ -1354,6 +1363,418 @@ async def serve_chk(meth, path, headers, r, w):
         return reply(w, 200, {"ok": True, "added": add, "ids": len(CHK["ids"]), "chk": chk_summary()})
     return reply(w, 404, {"ok": False})
 
+# ---------------------------------------------------------------- 4.21.0 download-ahead queue (/dl/*)
+# Queued movies and episodes are downloaded in full to the NAS disk spool while nothing is playing on the TV,
+# using the single provider connection. Any TV stream request pauses the download immediately and resumes it
+# later from the saved byte position. Credentials stay in RAM only (never written to downloads.json, spool files, or logs).
+DLF = env("NF_DL_FILE", os.path.join(SPOOL["dir"], "downloads.json"))
+DL = {"items": [], "by_key": {}, "acct": None, "wake": None, "active_key": None, "mbps": 0.0, "eta_s": None}
+
+def dl_pinned_keys():
+    return set(DL["by_key"].keys())
+
+def dl_has_pending():
+    return any(it.get("state") in ("queued", "waiting", "downloading") for it in DL["items"])
+
+def dl_acct():
+    return DL["acct"] or CHK["acct"]
+
+def dl_wake():
+    ev = DL.get("wake")
+    if ev is not None: ev.set()
+
+def dl_key_for(kind, sid, ext):
+    rpath = "/%s/*/*/%s.%s" % (kind, sid, ext)
+    return rpath, hashlib.sha1(rpath.encode()).hexdigest()[:20]
+
+def dl_save():
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(DLF)), exist_ok=True)
+        out = []
+        for it in DL["items"]:
+            out.append({k: it.get(k) for k in ("key", "kind", "sid", "ext", "rpath", "title", "subtitle", "poster",
+                                               "item_id", "season", "episode", "state", "bytes", "size", "error", "added_at", "done_at")})
+        tmp = DLF + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f: json.dump({"v": 1, "items": out}, f, indent=1)
+        os.replace(tmp, DLF)
+    except Exception as e:
+        log("dl: could not save queue:", err(e))
+
+def dl_sync_spool(it):
+    """reconcile a queue item with whatever bytes are already saved in its disk spool"""
+    if not SPOOL["on"]: return
+    try:
+        os.makedirs(SPOOL["dir"], exist_ok=True)
+        sp = Spool(it["rpath"], pinned=True)
+        try:
+            stored = sp.stored()
+            if sp.size: it["size"] = sp.size
+            it["bytes"] = stored
+            if sp.size and sp.run_end(0) >= sp.size:
+                it["state"] = "ready"; it["bytes"] = sp.size; it["error"] = ""
+                if not it.get("done_at"): it["done_at"] = time.time()
+                if not sp.pinned: sp.pinned = True; sp.dirty = True; sp.save(True)
+            elif it.get("state") == "ready":
+                # spool disappeared or incomplete on disk -> re-queue
+                it["state"] = "queued"; it["done_at"] = 0
+        finally:
+            sp.close()
+    except Exception:
+        pass
+
+def dl_load():
+    DL["items"] = []; DL["by_key"] = {}
+    try:
+        with open(DLF, encoding="utf-8") as f: d = json.load(f)
+        for raw in (d.get("items") or []):
+            if not isinstance(raw, dict): continue
+            kind = raw.get("kind"); sid = str(raw.get("sid") or ""); ext = str(raw.get("ext") or "mp4")
+            if kind not in ("movie", "series") or not re.match(r"^[\w-]+$", sid) or not re.match(r"^[A-Za-z0-9]{1,8}$", ext): continue
+            rpath, key = dl_key_for(kind, sid, ext)
+            st = raw.get("state") or "queued"
+            if st in ("downloading", "waiting"): st = "queued"
+            if st not in ("queued", "ready", "failed"): st = "queued"
+            it = {
+                "key": key, "kind": kind, "sid": sid, "ext": ext, "rpath": rpath,
+                "title": str(raw.get("title") or sid)[:160],
+                "subtitle": str(raw.get("subtitle") or "")[:160],
+                "poster": str(raw.get("poster") or "")[:500],
+                "item_id": str(raw.get("item_id") or sid)[:64],
+                "season": raw.get("season"), "episode": raw.get("episode"),
+                "state": st, "note": "", "bytes": int(raw.get("bytes") or 0), "size": int(raw.get("size") or 0),
+                "error": str(raw.get("error") or "")[:200],
+                "added_at": float(raw.get("added_at") or time.time()), "done_at": float(raw.get("done_at") or 0),
+            }
+            dl_sync_spool(it)
+            DL["items"].append(it); DL["by_key"][key] = it
+        if DL["items"]: log("dl: loaded %d item(s) (%d ready)" % (len(DL["items"]), sum(1 for x in DL["items"] if x["state"] == "ready")))
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log("dl: could not load queue:", err(e))
+
+def dl_storage():
+    fs = spool_files()
+    used = sum(x[2] for x in fs)
+    dl_mb = sum(x[2] for x in fs if x[3])
+    free_mb = 0.0
+    try:
+        os.makedirs(SPOOL["dir"], exist_ok=True)
+        st = os.statvfs(SPOOL["dir"]); free_mb = st.f_bavail * st.f_frsize / MB
+    except Exception:
+        pass
+    return {"used_mb": round(used, 1), "dl_mb": round(dl_mb, 1), "cap_mb": round(SPOOL["cap_mb"], 1),
+            "free_mb": round(free_mb, 1), "min_free_mb": round(SPOOL["min_free_mb"], 1)}
+
+def dl_check_space(key, total_bytes, already_bytes):
+    if not SPOOL["on"]: return False, "Disk spool is turned off on the proxy"
+    SPOOL["chk_t"] = 0
+    if not spool_ready(): return False, "Disk spool unavailable: " + (SPOOL["err"] or "check NAS storage")
+    need_total_mb = total_bytes / MB
+    rem_mb = max(0.0, (total_bytes - already_bytes) / MB)
+    spool_evict(keep=key, extra_need_mb=rem_mb)
+    fs = spool_files()
+    other_pinned_mb = sum(mb for _, k, mb, pin in fs if pin and k != key)
+    if other_pinned_mb + need_total_mb > SPOOL["cap_mb"]:
+        avail_mb = max(0.0, SPOOL["cap_mb"] - other_pinned_mb)
+        return False, "Title (%.2f GB) exceeds %.1f GB download storage cap (%.2f GB available)" % (need_total_mb / 1024.0, SPOOL["cap_mb"] / 1024.0, avail_mb / 1024.0)
+    try:
+        st = os.statvfs(SPOOL["dir"]); free_mb = st.f_bavail * st.f_frsize / MB
+        if free_mb - rem_mb < SPOOL["min_free_mb"]:
+            return False, "Not enough free disk space on NAS (needs %.2f GB more, %.2f GB free, %.1f GB reserve)" % (rem_mb / 1024.0, free_mb / 1024.0, SPOOL["min_free_mb"] / 1024.0)
+    except OSError as e:
+        return False, "Could not check NAS disk space: " + err(e)
+    return True, ""
+
+def dl_busy():
+    if STATE["live"] or STATE["vod"] or now() - ACT["t"] < CFG["dl_quiet"]:
+        return True, "Waiting for connection (TV is playing)"
+    if CHK["state"] == "running":
+        return True, "Waiting for channel check to finish"
+    if not dl_acct():
+        return True, "Waiting for TV app to connect"
+    if not CFG["upstream"]:
+        return True, "Proxy upstream not configured"
+    return False, ""
+
+def dl_item_view(it, busy_reason=""):
+    st = it["state"]; note = it.get("note") or ""
+    active = (DL["active_key"] == it["key"] and st == "downloading")
+    if st == "queued" and busy_reason:
+        st = "waiting"; note = busy_reason
+    sz = int(it.get("size") or 0); bt = int(it.get("bytes") or 0)
+    pct = 100.0 if st == "ready" else (round(min(99.9, 100.0 * bt / sz), 1) if sz > 0 else 0.0)
+    return {
+        "key": it["key"], "kind": it["kind"], "sid": it["sid"], "ext": it["ext"], "rpath": it["rpath"],
+        "title": it["title"], "subtitle": it["subtitle"], "poster": it["poster"], "item_id": it["item_id"],
+        "season": it["season"], "episode": it["episode"],
+        "state": st, "note": note, "bytes": bt, "size": sz, "pct": pct,
+        "mbps": round(DL["mbps"], 2) if active else 0.0,
+        "eta_s": DL["eta_s"] if active else None,
+        "error": it.get("error") or "",
+        "added_at": it.get("added_at") or 0, "done_at": it.get("done_at") or 0,
+    }
+
+def dl_list_payload():
+    busy, reason = dl_busy()
+    items = [dl_item_view(it, reason if busy else "") for it in DL["items"]]
+    ready = sum(1 for x in items if x["state"] == "ready")
+    active = sum(1 for x in items if x["state"] in ("queued", "waiting", "downloading"))
+    return {"ok": True, "items": items, "ready_count": ready, "active_count": active, "storage": dl_storage()}
+
+def dl_summary():
+    busy, reason = dl_busy()
+    items = [dl_item_view(it, reason if busy else "") for it in DL["items"]]
+    act = next((x for x in items if x["state"] == "downloading"), None)
+    return {
+        "ready": sum(1 for x in items if x["state"] == "ready"),
+        "queued": sum(1 for x in items if x["state"] == "queued"),
+        "waiting": sum(1 for x in items if x["state"] == "waiting"),
+        "downloading": 1 if act else 0,
+        "failed": sum(1 for x in items if x["state"] == "failed"),
+        "active": act["title"] if act else None,
+        "mbps": act["mbps"] if act else 0.0,
+        "pct": act["pct"] if act else 0.0,
+    }
+
+class DlJob:
+    def __init__(self, it):
+        self.it = it; self.up = None; self.task = None; self.stopped = False; self.reason = ""
+    def abort(self, reason):
+        self.stopped = True; self.reason = reason
+        if self.up: self.up.close(); self.up = None
+        if self.task and not self.task.done(): self.task.cancel()
+
+async def dl_stop_job(job, reason):
+    had = bool(job.up or (job.task and not job.task.done()))
+    job.abort(reason)
+    if job.task and not job.task.done():
+        try: await asyncio.wait_for(asyncio.shield(job.task), 2.0)
+        except BaseException: pass
+    return had
+
+async def dl_run_one(it):
+    key = it["key"]
+    dl_sync_spool(it)
+    if it["state"] == "ready":
+        dl_save(); return
+    if not SPOOL["on"] or not spool_ready():
+        it["state"] = "failed"; it["error"] = "Disk spool unavailable: " + (SPOOL["err"] or "disabled"); dl_save(); return
+    acct = dl_acct()
+    if not acct: return
+    u, p = acct
+    path = "/%s/%s/%s/%s.%s" % (it["kind"], urllib.parse.quote(u, safe=""), urllib.parse.quote(p, safe=""), it["sid"], it["ext"])
+    hosts = [CFG["upstream"]] + CFG["alts"]
+    job = DlJob(it); job.task = asyncio.current_task()
+    sp = None; fails = 0; zero = 0; host_i = 0; backoff = [0.5, 1, 2, 4, 6, 8, 10]
+    try:
+        sp = Spool(path, pinned=True)
+        if sp.bad:
+            it["state"] = "failed"; it["error"] = "Could not open NAS spool file"; dl_save(); return
+        while not job.stopped and it["key"] in DL["by_key"]:
+            busy, reason = dl_busy()
+            if busy:
+                it["state"] = "waiting"; it["note"] = reason; DL["active_key"] = None; DL["mbps"] = 0.0; DL["eta_s"] = None; dl_save(); return
+            if sp.size and sp.run_end(0) >= sp.size:
+                sp.pinned = True; sp.dirty = True; sp.save(True)
+                it["state"] = "ready"; it["bytes"] = sp.size; it["size"] = sp.size; it["done_at"] = time.time(); it["error"] = ""; it["note"] = ""
+                DL["active_key"] = None; DL["mbps"] = 0.0; DL["eta_s"] = None; dl_save()
+                log("dl: ready %s (%.1f MB)" % (it["rpath"], sp.size / MB)); return
+            off = sp.run_end(0)
+            it["state"] = "downloading"; it["note"] = ""; it["bytes"] = sp.stored()
+            if sp.size: it["size"] = sp.size
+            DL["active_key"] = key; DL["mbps"] = 0.0; DL["eta_s"] = None
+            up = Upstream(); job.up = up
+            g0 = 0
+            try:
+                async with GATE:
+                    busy, reason = dl_busy()
+                    if busy or job.stopped or it["key"] not in DL["by_key"]:
+                        it["state"] = "waiting" if busy else it["state"]; it["note"] = reason if busy else ""; return
+                    STATE["dl"] = job
+                url = hosts[host_i % len(hosts)] + path
+                await up.open(url, rng=off, timeout=15)
+                h = up.headers; ctype = h.get("content-type", "video/mp4")
+                m = re.search(r"/(\d+)", h.get("content-range", ""))
+                nsz = None
+                if m: nsz = int(m.group(1))
+                elif up.status == 200 and "content-length" in h:
+                    if off != 0: raise IOError("provider ignores Range")
+                    nsz = int(h["content-length"])
+                if not nsz or nsz < 1024:
+                    raise IOError("provider has no stream (size=%s)" % nsz)
+                if sp.size is not None and nsz != sp.size:
+                    sp.reset(); off = 0
+                sp.size = nsz; sp.ctype = ctype; sp.pinned = True; it["size"] = nsz
+                ok_sp, why_sp = dl_check_space(key, nsz, sp.stored())
+                if not ok_sp:
+                    up.close(); job.up = None
+                    sp.close(); sp = None; spool_rm(key)
+                    it["state"] = "failed"; it["error"] = why_sp; it["bytes"] = 0; it["note"] = ""
+                    DL["active_key"] = None; DL["mbps"] = 0.0; DL["eta_s"] = None; dl_save()
+                    pdiag("dl: %s cannot fit - %s" % (it["rpath"], why_sp)); return
+                pos = off; rt0 = now(); rb = 0; last_save = now()
+                while not job.stopped and it["key"] in DL["by_key"]:
+                    if STATE["live"] or STATE["vod"] or now() - ACT["t"] < CFG["dl_quiet"]:
+                        job.abort("paused for TV playback"); break
+                    d = await up.read(CHUNK, CFG["up_timeout"])
+                    if not d: break
+                    if not sp.write(pos, d):
+                        raise IOError("disk write failed: " + (SPOOL["err"] or "spool error"))
+                    pos += len(d); g0 += len(d); rb += len(d)
+                    it["bytes"] = sp.stored()
+                    t_ = now()
+                    if t_ - rt0 >= 0.5:
+                        bps = rb / max(0.001, t_ - rt0)
+                        DL["mbps"] = bps * 8 / 1e6 if DL["mbps"] == 0 else DL["mbps"] * 0.6 + (bps * 8 / 1e6) * 0.4
+                        rem = max(0, nsz - it["bytes"])
+                        DL["eta_s"] = int(rem / bps) if bps > 1000 else None
+                        rt0 = t_; rb = 0
+                    if t_ - last_save >= 5:
+                        sp.save(); dl_save(); last_save = t_
+                    if g0 > MB: fails = 0; zero = 0
+                    if sp.has(pos) and pos < nsz:
+                        pos = sp.run_end(pos); break
+                    if pos >= nsz: break
+                up.close(); job.up = None
+                if STATE["dl"] is job: STATE["dl"] = None
+                if job.stopped:
+                    sp.save(True); it["state"] = "waiting"; it["note"] = "Paused for TV playback"; DL["active_key"] = None; DL["mbps"] = 0.0; DL["eta_s"] = None; dl_save(); return
+                if sp.size and sp.run_end(0) >= sp.size:
+                    sp.pinned = True; sp.dirty = True; sp.save(True)
+                    it["state"] = "ready"; it["bytes"] = sp.size; it["size"] = sp.size; it["done_at"] = time.time(); it["error"] = ""; it["note"] = ""
+                    DL["active_key"] = None; DL["mbps"] = 0.0; DL["eta_s"] = None; dl_save()
+                    log("dl: ready %s (%.1f MB)" % (it["rpath"], sp.size / MB)); return
+                if pos < nsz and not sp.has(pos):
+                    raise IOError("upstream ended early at %.1f/%.1f MB" % (pos / MB, nsz / MB))
+            except asyncio.CancelledError:
+                up.close(); job.up = None
+                if STATE["dl"] is job: STATE["dl"] = None
+                if sp is not None and not sp.bad: sp.save(True)
+                if it["key"] in DL["by_key"] and it["state"] != "ready":
+                    it["state"] = "waiting"; it["note"] = "Paused for TV playback"; dl_save()
+                raise
+            except Exception as e:
+                up.close(); job.up = None
+                if STATE["dl"] is job: STATE["dl"] = None
+                if sp is not None and not sp.bad: sp.save(True)
+                if job.stopped or it["key"] not in DL["by_key"]: return
+                fails += 1
+                if g0 < 65536: zero += 1
+                pdiag("dl:", it["rpath"], "fail %d:" % fails, err(e))
+                if sp.bad:
+                    it["state"] = "failed"; it["error"] = "NAS disk error: " + (SPOOL["err"] or err(e)); dl_save(); return
+                if (not sp.size and zero >= 3) or "HTTP 404" in str(e):
+                    sp.close(); sp = None; spool_rm(key)
+                    it["state"] = "failed"; it["error"] = "Title unavailable from provider"; dl_save(); return
+                if fails >= 10:
+                    it["state"] = "failed"; it["error"] = "Download failed: " + err(e); dl_save(); return
+                if CFG["alts"] and zero >= 2 and zero % 2 == 0: host_i += 1
+                wait = backoff[min(fails - 1, len(backoff) - 1)]
+                t_end = now() + wait
+                while now() < t_end:
+                    if job.stopped or it["key"] not in DL["by_key"] or STATE["live"] or STATE["vod"] or now() - ACT["t"] < CFG["dl_quiet"]:
+                        it["state"] = "waiting"; it["note"] = "Paused for TV playback"; dl_save(); return
+                    await asyncio.sleep(0.25)
+    except asyncio.CancelledError:
+        pass
+    finally:
+        if job.up: job.up.close(); job.up = None
+        if STATE["dl"] is job: STATE["dl"] = None
+        if sp is not None:
+            try: sp.close()
+            except Exception: pass
+        if DL["active_key"] == key: DL["active_key"] = None; DL["mbps"] = 0.0; DL["eta_s"] = None
+
+async def dl_loop():
+    DL["wake"] = asyncio.Event()
+    while True:
+        try:
+            DL["wake"].clear()
+            nxt = next((it for it in DL["items"] if it["state"] in ("queued", "waiting", "downloading")), None)
+            if nxt is None:
+                try: await asyncio.wait_for(DL["wake"].wait(), 5.0)
+                except asyncio.TimeoutError: pass
+                continue
+            busy, reason = dl_busy()
+            if busy:
+                try: await asyncio.wait_for(DL["wake"].wait(), 1.0)
+                except asyncio.TimeoutError: pass
+                continue
+            await dl_run_one(nxt)
+            await asyncio.sleep(0.2)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log("dl loop error:", err(e)); await asyncio.sleep(3)
+
+async def serve_dl(meth, path, headers, r, w):
+    if meth == "OPTIONS":
+        w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
+    if path in ("/dl", "/dl/list") and meth == "GET":
+        return reply(w, 200, dl_list_payload())
+    if meth not in ("POST", "PUT"):
+        return reply(w, 405, {"ok": False, "error": "method not allowed"})
+    n = int(headers.get("content-length") or 0)
+    if n < 0 or n > (1 << 20): return reply(w, 413, {"ok": False, "error": "body too large"})
+    try: d = json.loads((await asyncio.wait_for(r.readexactly(n), 15)).decode("utf-8")) if n else {}
+    except Exception: return reply(w, 400, {"ok": False, "error": "invalid json"})
+    if d.get("u") and d.get("p"):
+        DL["acct"] = (str(d["u"]), str(d["p"]))   # RAM only, never written to disk
+    if path in ("/dl/hello", "/dl/acct"):
+        dl_wake()
+        return reply(w, 200, {"ok": True, "ready_count": sum(1 for x in DL["items"] if x["state"] == "ready")})
+    if path == "/dl/add":
+        kind = str(d.get("kind") or "")
+        sid = str(d.get("sid") or "")
+        ext = str(d.get("ext") or "mp4").lstrip(".")
+        if kind not in ("movie", "series") or not re.match(r"^[\w-]+$", sid) or not re.match(r"^[A-Za-z0-9]{1,8}$", ext):
+            return reply(w, 400, {"ok": False, "error": "invalid title parameters"})
+        rpath, key = dl_key_for(kind, sid, ext)
+        it = DL["by_key"].get(key)
+        if it:
+            if d.get("title"): it["title"] = str(d["title"])[:160]
+            if d.get("subtitle") is not None: it["subtitle"] = str(d["subtitle"])[:160]
+            if d.get("poster"): it["poster"] = str(d["poster"])[:500]
+            if it["state"] == "failed":
+                it["state"] = "queued"; it["error"] = ""; it["note"] = ""
+        else:
+            it = {
+                "key": key, "kind": kind, "sid": sid, "ext": ext, "rpath": rpath,
+                "title": str(d.get("title") or sid)[:160],
+                "subtitle": str(d.get("subtitle") or "")[:160],
+                "poster": str(d.get("poster") or "")[:500],
+                "item_id": str(d.get("item_id") or sid)[:64],
+                "season": d.get("season"), "episode": d.get("episode"),
+                "state": "queued", "note": "", "bytes": 0, "size": 0, "error": "",
+                "added_at": time.time(), "done_at": 0,
+            }
+            DL["items"].append(it); DL["by_key"][key] = it
+        dl_sync_spool(it)
+        dl_save(); dl_wake()
+        busy, reason = dl_busy()
+        return reply(w, 200, {"ok": True, "item": dl_item_view(it, reason if busy else ""), "ready_count": sum(1 for x in DL["items"] if x["state"] == "ready")})
+    if path in ("/dl/cancel", "/dl/remove"):
+        key = str(d.get("key") or "")
+        if not key and d.get("kind") and d.get("sid"):
+            _, key = dl_key_for(str(d["kind"]), str(d["sid"]), str(d.get("ext") or "mp4").lstrip("."))
+        it = DL["by_key"].pop(key, None)
+        if it is not None:
+            DL["items"] = [x for x in DL["items"] if x["key"] != key]
+            if STATE["dl"] and STATE["dl"].it["key"] == key:
+                job = STATE["dl"]; STATE["dl"] = None
+                await dl_stop_job(job, "cancelled")
+            if d.get("delete_data", True):
+                V = STATE["vod"]
+                if V and V.sp and V.sp.key == key:
+                    V.sp.pinned = False; V.sp.dirty = True; V.sp.save(True)
+                else:
+                    spool_rm(key)
+            dl_save(); dl_wake()
+            if SPOOL["on"]: spool_evict(STATE["vod"].sp.key if STATE["vod"] and STATE["vod"].sp else "")
+        return reply(w, 200, {"ok": True, "removed": it is not None, "ready_count": sum(1 for x in DL["items"] if x["state"] == "ready")})
+    return reply(w, 404, {"ok": False, "error": "unknown /dl endpoint"})
+
 # ---------------------------------------------------------------- HTTP front
 async def handle(r, w):
     tune(w)
@@ -1396,6 +1817,8 @@ async def handle(r, w):
             await serve_subs(path, target, w); return
         if path.startswith("/chk/"):
             await serve_chk(meth, path, headers, r, w); return
+        if path == "/dl" or path.startswith("/dl/"):
+            await serve_dl(meth, path, headers, r, w); return
         if path.startswith("/backup/") or path == "/backup":
             await serve_backup(meth, target, headers, r, w); return
         if meth == "OPTIONS":
@@ -1454,6 +1877,7 @@ def status():
                     "detours": V.detours, "probe_hits": V.pin_hits, "pins_mb": round(sum(len(d) for _, d in V.pins) / 1048576, 1), "host": V.host % (1 + len(CFG["alts"]))}
         s["vod"].update(vod_state(V, ahead))
     s["spool"] = {"on": SPOOL["on"], "ok": SPOOL["ok"], "used_mb": SPOOL["used_mb"], "cap_mb": SPOOL["cap_mb"], "per_title_mb": SPOOL["mb"], "titles": SPOOL["titles"], "errors": SPOOL["errors"], "err": SPOOL["err"][:120], "evicted": SPOOL["evicted"]}
+    s["dl"] = dl_summary()
     s["missing"] = [k for k, v in MISSING.items() if time.time() - v < 3600][-10:]
     s["config"]["effective"] = {"ring_mb": CFG["ring_mb"], "vod_ahead_mb": CFG["vod_ahead_mb"], "vod_back_mb": CFG["vod_back_mb"], "mem_cap_mb": CFG["mem_cap_mb"], "seek_debounce": CFG["seek_debounce"], "alt_hosts": len(CFG["alts"]), "live_min_mb": round(CFG["live_min"] / 1048576, 1), "outage_s": CFG["outage_s"], "target_s": CFG["target_s"], "spool_mb": SPOOL["mb"], "spool_cap_mb": SPOOL["cap_mb"]}
     return s
@@ -1506,7 +1930,7 @@ async def reaper():
                 async with GATE:
                     if STATE[k] is X and X.clients <= 0:
                         X.close(); STATE[k] = None; pdiag(k, "idle %ds, upstream closed" % (CFG["vod_idle"] if k == "vod" else CFG["idle"]))
-                        TRIM["due"] = t + 2
+                        TRIM["due"] = t + 2; dl_wake()
 
 async def main():
     global GATE
@@ -1516,6 +1940,7 @@ async def main():
     log("nfproxy", VERSION, "listening on %s:%d  lead=%ss ring=%sMB vod_ahead=%sMB prefer=%s" % (CFG["listen"], CFG["port"], CFG["lead"], CFG["ring_mb"], CFG["vod_ahead_mb"], CFG["prefer"]))
     asyncio.ensure_future(reaper())
     asyncio.ensure_future(lagmon())
+    dl_load(); asyncio.ensure_future(dl_loop())
     if CFG["chk"]: chk_load(); asyncio.ensure_future(chk_loop())
     async with srv: await srv.serve_forever()
 
