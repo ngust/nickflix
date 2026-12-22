@@ -2,6 +2,13 @@
 
 All dates 2026. NickFlix is a Netflix-style front end for an Xtream-codes IPTV account on Samsung Tizen TVs.
 
+## 4.27.0
+TV app 4.27.0 (2026-12-21). No proxy change (nfproxy 4.20.0). Nick, t274u: "This doesn't go away after big buffer fill" (photo of Succession S1:E1 with the title, description and key hints still on screen). Nick, t275u: "Fix it now".
+- **The title overlay clears after a big buffer fill.** The reserve-build display showed the title / description / key-hint overlay (`#osd`) with `stay = true`, which cancels its 4.5 s auto-hide. When the reserve build ended, only the reserve display was removed, so the title overlay stayed over the playing show. The 4.24.2 and 4.25.0 fixes cleared only the pause menu (`#nf-scrub`).
+- New `app/js/nf427_osd.js`: when a reserve build, outage hold or pause-and-refill ends, `#osd` gets its normal 4.5 s auto-hide back. A check every 0.5 s also hides `#osd` if it has stayed up more than 6 s while a movie or episode is playing.
+- Left alone: the overlay during a buffer fill, a real pause and its pause screen, stopped / unavailable / error messages, live TV, and scrubbing.
+- The ASCII boot theme's "NICKFLIX BIOS" line shows v4.27.0. Test: `tests/t427_osd.py`.
+
 ## 4.26.0
 TV app 4.26.0 (2026-12-21). No proxy change (nfproxy 4.20.0). Nick, t259u: "Make 10 new nickflix intro videos and make them randomly show up, extra cool".
 - **Ten new intro themes**, drawn in code on a 1920x1080 canvas (new app/js/nf426_intros.js): Tesla Storm (lightning), Event Horizon (blackhole), Molten Chrome (liquid), Laser Etch (laser), Northern Lights (aurora), Glass Shatter (shatter), Cyberpunk HUD (cyber), Fire Vortex (vortex), Prism Split (prism), Gold Rush (goldrush). They join the 11 existing themes, so there are now 21.
