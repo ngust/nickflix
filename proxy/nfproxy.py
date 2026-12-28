@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.21.0"
+VERSION = "4.21.1"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -132,6 +132,25 @@ def pdiag(*a):
     """4.18.1: proxy-side event -> log + the GET /diag ring (tagged px)"""
     msg = " ".join(str(x) for x in a); log(msg)
     DIAG.append("%s px %s" % (time.strftime("%H:%M:%S"), msg[:300])); del DIAG[:-300]
+def transient_err(e):
+    """4.21.1: a timeout, refused/reset connection, DNS failure or provider 5xx/429 says nothing about whether the title
+    exists: the provider (or this host) is just not answering right now. Only a real 'no file' answer counts as missing."""
+    if isinstance(e, (asyncio.TimeoutError, TimeoutError, ConnectionError)): return True
+    s = str(e)
+    m = re.search(r"HTTP (\d{3})", s)
+    if m:
+        c = int(m.group(1)); return c >= 500 or c in (408, 429)
+    if isinstance(e, OSError) and getattr(e, "errno", None) is not None: return True   # refused, unreachable, DNS failure
+    return "timed out" in s.lower()
+
+def nofile_err(e, delivered):
+    """4.21.1: genuine 'no file' evidence: HTTP 404/410, or a 200/206 answer that ended with an empty/tiny body"""
+    if transient_err(e): return False
+    s = str(e)
+    m = re.search(r"HTTP (\d{3})", s)
+    if m: return int(m.group(1)) in (404, 410)
+    return delivered < 65536 and ("upstream ended early" in s or "no stream" in s or "bad status line" in s or s == "")
+
 def err(e): return "%s: %s" % (type(e).__name__, str(e)[:160]) if str(e) else type(e).__name__
 try:
     import ctypes; _LIBC = ctypes.CDLL(None); _LIBC.malloc_trim.argtypes = [ctypes.c_size_t]
@@ -567,7 +586,7 @@ class Vod:
         self.ev = asyncio.Event(); self.err = None; self.clients = 0; self.idle_since = now(); self.paused = False
         self.sent = 0; self.got = 0; self.reconnects = 0; self.restarts = 0; self.send_rate = 0.0; self.intake_rate = 0.0; self.cons_rate = 0.0
         self.sp = None; self.fails = 0; self.fail_t0 = 0.0; self.last_data = 0.0; self.br = 0.0   # 4.20.0
-        self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = 0; self.zero = 0; self.detouring = 0
+        self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = 0; self.zero = 0; self.nofile = 0; self.detouring = 0
     # 4.18.1: the read-ahead window is fixed 256 KB blocks (Blocks): no big copies (4.17.1) and no heap fragmentation.
     def sp_on(self): return self.sp is not None and not self.sp.bad
     def sp_has(self, o): return self.sp_on() and self.sp.has(o)
@@ -729,7 +748,7 @@ class Vod:
                     t_ = now()
                     if self.up_t == 0 or t_ - self.up_t > 2: self.up_t = t_; self.up_b = self.we - len(d); self.up_rate = 0.0   # new burst
                     elif t_ - self.up_t >= 0.4: self.up_rate = (self.we - self.up_b) / (t_ - self.up_t); self.up_t = t_; self.up_b = self.we
-                    if self.got - gotmark > 1 << 20: fails = 0; gotmark = self.got; self.zero = 0; self.fails = 0
+                    if self.got - gotmark > 1 << 20: fails = 0; gotmark = self.got; self.zero = 0; self.nofile = 0; self.fails = 0
                     if self.sp_on() and self.sp.has(self.we) and (self.size is None or self.we < self.size):   # 4.20.0: reached bytes that are on disk already: jump over them
                         skip = self.sp.run_end(self.we); self.notify(); break
                     if not self.head_done and self.ws == 0 and self.we >= HEAD_Z: self.harvest(); self.head_done = True   # keep the file header before it is trimmed
@@ -749,16 +768,18 @@ class Vod:
                 if fails == 1: self.fail_t0 = now()
                 STATS["vod_resumes"] += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "vod: %s" % err(e)
                 if self.got - g0 < 65536: self.zero += 1   # this attempt delivered (almost) nothing: refused, timeout, empty or 5-byte body
+                if self.got - g0 < 65536 and nofile_err(e, self.got - g0): self.nofile += 1   # 4.21.1: only real 'no file' answers
+                elif self.got - g0 >= 65536: self.nofile = 0
                 pdiag("vod", redact(self.path), "drop at %.1f MB (ahead %.1f MB, fail %d, host %d):" % (self.we / MB, (self.we - self.want) / MB, fails, self.host % (1 + len(CFG["alts"]))), err(e))
                 if self.up: self.up.close(); self.up = None
                 if fails > 30 and now() - self.fail_t0 > CFG["outage_s"]: self.err = err(e); self.err_at = now(); pdiag("vod gave up after %d failures in %.0f s" % (fails, now() - self.fail_t0)); self.notify(); return
-                if self.size is None and self.zero >= 3:   # 4.19.1: the provider never gave a real file (200 + a few bytes, empty body): tell the TV at once instead of after 30 s of retries
+                if self.size is None and self.nofile >= 3:   # 4.19.1: the provider never gave a real file (200 + a few bytes, empty body): tell the TV at once instead of after 30 s of retries. 4.21.1: timeouts / connection errors / 5xx are not counted
                     self.err = "provider has no stream for this title: " + err(e); self.err_at = now(); MISSING[redact(self.path)] = time.time(); del_sp = self.sp; self.sp = None
                     if del_sp is not None:
                         try: del_sp.close(); spool_rm(del_sp.key)
                         except Exception: pass
                     pdiag("vod", redact(self.path), "unavailable at the provider (no file after 3 tries) - telling the TV"); self.notify(); return
-                if CFG["alts"] and self.zero >= 2 and self.zero % 2 == 0:   # 4.19.1: the title's host keeps failing -> try the next provider host
+                if CFG["alts"] and self.zero >= 1 and (transient_err(e) or (self.zero >= 2 and self.zero % 2 == 0)):   # 4.19.1: the title's host keeps failing -> try the next provider host. 4.21.1: a timeout / connection error moves on at once
                     self.host += 1; STATS["host_switches"] += 1; pdiag("vod trying provider host #%d" % (self.host % (1 + len(CFG["alts"]))))
                 # 4.19.1: no data at all = provider-side trouble; do not hammer it (every failed open used to come 0.2-8 s apart)
                 await asyncio.sleep(max(backoff[min(fails - 1, len(backoff) - 1)], min(2.0 * self.zero, 6.0) if self.zero >= 2 else 0))
@@ -1566,7 +1587,7 @@ async def dl_run_one(it):
     path = "/%s/%s/%s/%s.%s" % (it["kind"], urllib.parse.quote(u, safe=""), urllib.parse.quote(p, safe=""), it["sid"], it["ext"])
     hosts = [CFG["upstream"]] + CFG["alts"]
     job = DlJob(it); job.task = asyncio.current_task()
-    sp = None; fails = 0; zero = 0; host_i = 0; backoff = [0.5, 1, 2, 4, 6, 8, 10]
+    sp = None; fails = 0; zero = 0; nofile = 0; host_i = 0; backoff = [0.5, 1, 2, 4, 6, 8, 10]
     try:
         sp = Spool(path, pinned=True)
         if sp.bad:
@@ -1661,15 +1682,16 @@ async def dl_run_one(it):
                 if job.stopped or it["key"] not in DL["by_key"]: return
                 fails += 1
                 if g0 < 65536: zero += 1
+                if g0 < 65536 and nofile_err(e, g0): nofile += 1   # 4.21.1
                 pdiag("dl:", it["rpath"], "fail %d:" % fails, err(e))
                 if sp.bad:
                     it["state"] = "failed"; it["error"] = "NAS disk error: " + (SPOOL["err"] or err(e)); dl_save(); return
-                if (not sp.size and zero >= 3) or "HTTP 404" in str(e):
+                if (not sp.size and nofile >= 3) or "HTTP 404" in str(e) or "HTTP 410" in str(e):
                     sp.close(); sp = None; spool_rm(key)
                     it["state"] = "failed"; it["error"] = "Title unavailable from provider"; dl_save(); return
-                if fails >= 10:
+                if fails >= 10 and not (transient_err(e) and fails < 40):   # 4.21.1: a provider that is timing out is retried longer (with host rotation) instead of failing the download
                     it["state"] = "failed"; it["error"] = "Download failed: " + err(e); dl_save(); return
-                if CFG["alts"] and zero >= 2 and zero % 2 == 0: host_i += 1
+                if CFG["alts"] and zero >= 1 and (transient_err(e) or (zero >= 2 and zero % 2 == 0)): host_i += 1
                 wait = backoff[min(fails - 1, len(backoff) - 1)]
                 t_end = now() + wait
                 while now() < t_end:
