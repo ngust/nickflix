@@ -59,7 +59,7 @@ try:
                    return [o.className, c?[c.width,c.height]:null, n?lit/n:0, ft.length?ft[Math.floor(ft.length/2)]:0, ft.length?ft[Math.floor(ft.length*0.95)]:0]}''')
             fn = SHOTS + "/nickflix_426_intro_%s.png" % v; pg.screenshot(path=fn, clip={"x": 0, "y": 0, "width": 1920, "height": 1080})
             m, sd, br = canvas_stats(fn); peaks[v] = fn
-            chk("boot intro %-9s peak: canvas 1920x1080, not blank" % v, info and ("v-" + v) in info[0] and info[1] == [1920, 1080] and info[2] > 0.05 and sd > 8 and br > 0.01, [info, m, sd, br])
+            chk("boot intro %-9s peak: canvas 1920x1080 (or 960x540 backing store since 4.33), not blank" % v, info and ("v-" + v) in info[0] and info[1] in ([1920, 1080], [960, 540]) and info[2] > 0.05 and sd > 8 and br > 0.01, [info, m, sd, br])
             chk("boot intro %-9s frame time ok (median <= 40 ms, ~25 fps or better)" % v, info and info[3] <= 40, info and [round(info[3], 1), round(info[4], 1)])
             ev("()=>introEnd(true)"); sl(0.5)
             chk("boot intro %-9s clean teardown, no errors" % v, ev("()=>!document.getElementById('intro')&&!NFI.on") and len(errs) == e0, errs[e0:e0 + 3])

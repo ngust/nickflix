@@ -839,7 +839,7 @@ var NF430_NETS = [
   { key: "TVA SPORTS", alias: ["TVA SPORTS", "TVAS"], re: /TVA\s*SPORTS/, plus: /TVA\s*SPORTS\s*(\+|PLUS)/ },
   { key: "CBC", alias: ["CBC"], re: /\bCBC\b(?!\s*NEWS)/, plus: /\bCBC\s*(\+|PLUS)/ },
   { key: "ESPN", alias: ["ESPN", "ESPN2"], re: /\bESPN\s*2?\b(?!\s*(NEWS|DEPORTES))/, plus: /\bESPN\s*(\+|PLUS)/ },
-  { key: "ABC", alias: ["ABC"], re: /\bABC\b/, plus: null },
+  { key: "ABC", alias: ["ABC"], re: /\bABC\b(?!\s*NEWS)/, plus: null },
   { key: "CBS", alias: ["CBS"], re: /\bCBS\b(?!\s*NEWS)/, plus: null },
   { key: "NBC", alias: ["NBC"], re: /\bNBC\b(?!\s*NEWS)/, plus: null },
   { key: "FOX", alias: ["FOX"], re: /\bFOX\b(?!\s*(NEWS|BUSINESS|WEATHER))/, plus: null },
@@ -926,7 +926,8 @@ function nf430EpgWant(ch) {
    blank = guide loaded but nothing (or only a placeholder) is scheduled right now. */
 function nf430EpgNow(ch) {
   if (!ch || !ch.id) return null;
-  var now = Date.now(), v = null, raw = false, t0 = Date.now();
+  if (!nf430AnyEpg()) return null;
+  var now = Date.now(), v = null, raw = false, t0 = now;
   var c = NF430.epg[ch.id];
   if (c && c.v && c.t && t0 - c.t < NF430_EPG_TTL) { v = c.v; raw = true; }
   if (!v) {
@@ -950,8 +951,14 @@ function nf430EpgRealTitle(ch) {
   return g && g.cur && !g.inactive && !g.blank ? g.cur : "";
 }
 function nf430SlotChannel(ch) {
+  if (ch && ch._slotc431 !== undefined && ch._slotcN431 === ch.n) return ch._slotc431;
+  var r = nf430SlotChannelRaw(ch);
+  try { if (ch) { ch._slotc431 = r; ch._slotcN431 = ch.n; } } catch (x) {}
+  return r;
+}
+function nf430SlotChannelRaw(ch) {
   var u = String((ch && (ch.up || ch.n)) || "").toUpperCase();
-  if (nf430IsOverflow(u)) return true;
+  if (nf430IsOverflow(u) || nf430IsOverflowSlot(ch)) return true;
   if (/\bPPV\b|\bEVENT\s*#?\s*\d+\b|\bLIVE\s*EVENT\b|\bSLOT\b/.test(u)) return true;
   try { var c = typeof chanCat === "function" ? chanCat(ch) : null; if (c && /PPV/i.test(String(c.ltype || "") + " " + String(c.title || ""))) return true; } catch (e) {}
   return false;
@@ -959,14 +966,19 @@ function nf430SlotChannel(ch) {
 /* Empty / inactive feed? Checks channel name AND current EPG title. */
 function nf430FeedInactive(ch, e, q) {
   if (!ch) return false;
-  var name = String(ch.n || "") + " " + String(ch.up || "");
-  if (nf430InactiveText(name) || NF430_OFFLINE_CH_RE.test(name)) return true;
+  var nameBad = ch._inact431;
+  if (nameBad === undefined || ch._inactN431 !== ch.n) {
+    var name = String(ch.n || "") + " " + String(ch.up || "");
+    nameBad = !!(nf430InactiveText(name) || NF430_OFFLINE_CH_RE.test(name));
+    try { ch._inact431 = nameBad; ch._inactN431 = ch.n; } catch (xI) {}
+  }
+  if (nameBad) return true;
   var g = nf430EpgNow(ch);
   if (!g) return false;
   if (g.inactive) return true;
   var isLive = false;
   try { isLive = !!(e && typeof ev4Live === "function" && ev4Live(e)); } catch (x) {}
-  if (e && isLive && g.blank && nf430SlotChannel(ch)) {
+  if (e && g.blank && nf430SlotChannel(ch)) {
     var u = String(ch.up || ch.n || "").toUpperCase();
     var named = null, guided = null;
     try { named = nf430EventSpecific(e, q || e.q, u); } catch (x2) {}
@@ -977,7 +989,7 @@ function nf430FeedInactive(ch, e, q) {
 }
 /* Live event whose current EPG title positively names the event / teams / league */
 function nf430EpgConfirms(ch, e, q) {
-  if (!e) return false;
+  if (!e || !nf430AnyEpg()) return false;
   var isLive = false;
   try { isLive = typeof ev4Live === "function" && ev4Live(e); } catch (x) {}
   if (!isLive) return false;
@@ -998,6 +1010,7 @@ function nf430DeadVer() {
 }
 
 function nf430ChanAlive(ch) {
+  if (!ch || !ch.id) return false;
   if (!ch || !ch.id) return false;
   try { if (typeof NF422 !== "undefined" && NF422 && NF422.dead && NF422.dead[ch.id]) return false; } catch (e) {}
   if (typeof chanOK === "function" && !chanOK(ch)) return false;
@@ -1028,6 +1041,12 @@ function nf430FeedCode(ch) {
 }
 
 function nf430ReliabilityBonus(ch) {
+  if (ch && ch._rel431 !== undefined && !nf430FeedFailedRecently(ch) && !ch._relFail431) return ch._rel431;
+  var r = nf430ReliabilityBonusRaw(ch);
+  try { if (ch) { ch._rel431 = r; ch._relFail431 = nf430FeedFailedRecently(ch); } } catch (x) {}
+  return r;
+}
+function nf430ReliabilityBonusRaw(ch) {
   var s = 0;
   var u = String((ch && (ch.up || ch.n)) || "").toUpperCase();
   var code = nf430FeedCode(ch);
@@ -1116,6 +1135,12 @@ function nf430SportKind(e) {
   return "sports";
 }
 function nf430CatText(ch) {
+  if (ch && ch._cat431 !== undefined) return ch._cat431;
+  var r = nf430CatTextRaw(ch);
+  try { if (ch) ch._cat431 = r; } catch (x) {}
+  return r;
+}
+function nf430CatTextRaw(ch) {
   try {
     var c = typeof chanCat === "function" ? chanCat(ch) : null;
     if (!c) return "";
@@ -1133,6 +1158,121 @@ function nf430Conflict(kind, u, catTxt, listedLinear) {
   if (kind !== "special") return /FISHING|DOCUMENTARY|\bA\s*&\s*E\b/.test(blob) && !/\bUFC\b|BOXING|FIGHT|OLYMPIC/.test(u);
   return false;
 }
+/* ---------- 4.33 overflow / PPV / numbered event slots ----------
+   IPTV providers expose dozens of numbered event slots ("CA TSN+ 30", ":Sportsnet+ 15", "NHL PPV 03",
+   "LIVE EVENT 07", "ESPN+ 12", ":NBA 09", ":Paramount+ 12", "DAZN 04" ...) whose NAME never says "No Event"
+   and whose guide is empty or generic, while the video itself loops a "NO EVENT" slate.
+   Such a slot is only ever offered when its name or its current guide title names the event itself. */
+var NF430_LINEAR_NET_RE = /\b(?:TSN|RDS|ESPN|FS|FOX|NBC|CBS|ABC|CBC|CTV|SN|SPORTSNET|NHL|NBA|MLB|TNT|TBS|USA|CITY|GLOBAL|BBC|ITV|CNN|BNN|AMI|CPAC|OMNI|TVA|NOOVO)\b/;
+var NF430_LINEAR_QUAL_RE = /^(?:TSN|RDS|ESPN|FS|FOX|NBC|CBS|ABC|CBC|CTV|SN|SPORTSNET|NHL|NBA|MLB|TNT|TBS|USA|CITY|GLOBAL|BBC|ITV|CNN|BNN|AMI|CPAC|OMNI|TVA|NOOVO|HD|FHD|SD|UHD|4K|8K|RAW|HEVC|H265|H264|50FPS|60FPS|FPS|VIP|BACKUP|ALT|EAST|WEST|PACIFIC|ONTARIO|ONE|TWO|THREE|FOUR|FIVE|CANADA|CA|US|USA|UK|EN|FR|FEED|TV|CHANNEL|NETWORK|SPORTS?|PLUS|LIVE|HQ|FULL|SUPER|ULTRA|\d{1,3}|[A-Z])$/;
+function nf430KnownLinear(u) {
+  u = String(u || "").toUpperCase();
+  if (u.indexOf("+") >= 0 || /\bPPV\b/.test(u)) return false;
+  /* "NBA 09", "NHL 12": a 2-digit slot number is never a 24/7 linear channel (FOX 10 affiliates excepted) */
+  var tt = u.replace(/[\s:|\-]+$/, "");
+  if (/\d{2}$/.test(tt) && /(?:^|[\s:#|\-])\d{2}$/.test(tt.replace(/\s+(?:HD|FHD|SD|UHD|4K|RAW|HEVC)$/, "").replace(/[\s:|\-]+$/, "")) && tt.indexOf("FOX") < 0) return false;
+  var s = u.replace(/[^A-Z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  s = s.replace(/^(?:CA|US|UK|USA) /, "");
+  if (!NF430_LINEAR_NET_RE.test(s)) return false;
+  var toks = s.split(" ");
+  for (var i = 0; i < toks.length; i++) if (!NF430_LINEAR_QUAL_RE.test(toks[i])) return false;
+  return true;
+}
+var NF430_OVF_RE = /\b(?:TSN|RDS|SN|SPORTSNET|ESPN|DAZN|CBC|NHL|NBA|MLB|NFL|DISCOVERY|PARAMOUNT|PEACOCK|VICTORY|PRIME|FLO|FUBO|MAX|APPLE|VIX|WILLOW|TVA)\s*(?:\+|PLUS\b)|\+|\bPPV\b|\bEVENTS?\b|\bMATCH(?:ES)?\b|\bGAMES?\b|\bPASS\b|\bEXTRA\b|\bPLUS\b|\bOVERFLOW\b|\bBACKUP\b|\bFEEDS?\b|\bSTREAMS?\b|\bSLOTS?\b|\b(?:DAZN|PEACOCK|PARAMOUNT|PRIME VIDEO|PRIME|OPTUS SPORT|STAN SPORT|STAN|NOW SPORTS|SKY SPORTS|DISCOVERY|APPLE TV|MAX)\s*\d+\b|\bOPTUS\b|\bSTAN\b|\bNOW SPORTS\b|\bSKY SPORTS\s*\+|\bLIVE\s*#?\s*\d+\b|\bCH\s*#?\s*\d+\b|\b209[0-9]-/;
+var NF430_OVF_CAT_RE = /\bPPV\b|\bEVENTS?\b|\bEVENTOS\b/;
+function nf430OverflowName(u) {
+  u = String(u || "").toUpperCase();
+  if (nf430KnownLinear(u)) return false;
+  if (NF430_OVF_RE.test(u)) return true;
+  /* trailing slot number 01-99 (optionally followed by a colon), e.g. ":NBA 09", "BOXING 01:", "NHL 12" */
+  var t = u.replace(/[\s:|\-]+$/, "").replace(/\s+(?:HD|FHD|SD|UHD|4K|RAW|HEVC)$/, "").replace(/[\s:|\-]+$/, "");
+  if (/(?:^|[\s:#|\-])\d{2}$/.test(t)) return true;
+  /* numbered event slot followed by a colon: "NCAAF 01: ESPN", "MLB 04 :", "AHL 03:" */
+  if (/(?:^|[\s|:#\-])\d{1,3}\s*:/.test(u)) return true;
+  return false;
+}
+function nf430IsOverflowSlot(ch) {
+  if (!ch) return false;
+  if (ch._ovf431 !== undefined && ch._ovfN431 === ch.n) return ch._ovf431;
+  var u = String(ch.up || ch.n || "").toUpperCase();
+  var r = false;
+  if (!nf430KnownLinear(u)) {
+    r = nf430OverflowName(u);
+    if (!r) {
+      try { var c = typeof chanCat === "function" ? chanCat(ch) : null; if (c && NF430_OVF_CAT_RE.test(String(c.ltype || "") + " " + String(c.title || ""))) r = true; } catch (e) {}
+    }
+  }
+  try { ch._ovf431 = r; ch._ovfN431 = ch.n; } catch (e2) {}
+  return r;
+}
+/* Concrete keywords of an event: team names (full, city, nickname), distinctive title words, marquee names.
+   Never just the network / league ("TSN", "NHL", "ESPN" ...). */
+var NF430_KW_STOP = { tsn: 1, sportsnet: 1, rds: 1, espn: 1, nhl: 1, nba: 1, nfl: 1, mlb: 1, mls: 1, dazn: 1, abc: 1, cbc: 1, ctv: 1,
+  nbc: 1, cbs: 1, fox: 1, tnt: 1, tbs: 1, usa: 1, network: 1, sports: 1, sport: 1, live: 1, channel: 1, channels: 1, event: 1, events: 1,
+  game: 1, games: 1, world: 1, cup: 1, the: 1, and: 1, with: 1, from: 1, vs: 1, hd: 1, fhd: 1, ppv: 1, plus: 1, feed: 1, feeds: 1,
+  fight: 1, night: 1, special: 1, show: 1, coverage: 1, preview: 1, week: 1, day: 1, season: 1, league: 1, national: 1, american: 1,
+  united: 1, states: 1, canada: 1, city: 1, club: 1, team: 1, tour: 1, open: 1, series: 1, championship: 1, final: 1, finals: 1,
+  round: 1, match: 1, hockey: 1, football: 1, basketball: 1, baseball: 1, soccer: 1, tennis: 1, golf: 1, combat: 1, boxing: 1,
+  ufc: 1, major: 1, awards: 1, award: 1, ceremony: 1, television: 1, today: 1, tonight: 1, new: 1, year: 1, years: 1 };
+function nf430KwNorm(s) { return String(s || "").toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(); }
+function nf430EventKeywords(e, q) {
+  if (!e) return [];
+  if (e._kw431 && e._kwq431 === q) return e._kw431;
+  var out = [], seen = {};
+  function add(s, minLen) {
+    s = nf430KwNorm(s);
+    if (!s || s.length < (minLen || 3) || seen[s]) return;
+    if (NF430_KW_STOP[s.toLowerCase()] && s.indexOf(" ") < 0) return;
+    if (/^\d+$/.test(s)) return;
+    seen[s] = 1; out.push(s);
+  }
+  var title = String(e.title || e.n || "");
+  var teams = nf430TeamsOf(title);
+  [e.home, e.away].forEach(function (t) {
+    if (!t) return;
+    if (typeof t === "string") { teams.push(t.toUpperCase()); return; }
+    [t.full, t.common, t.place, t.name].forEach(function (x) { if (x) teams.push(String(x).toUpperCase()); });
+  });
+  teams.forEach(function (tm) {
+    tm = nf430KwNorm(tm);
+    if (!tm) return;
+    if (tm === "USA" || tm === "UNITED STATES") { add("USA"); add("UNITED STATES"); add("US"); return; }
+    if (tm === "CANADA") { if (!seen.CANADA) { seen.CANADA = 1; out.push("CANADA"); } return; }
+    add(tm);
+    var parts = tm.split(" ");
+    if (parts.length > 1) parts.forEach(function (p) { if (p.length >= 4) add(p, 4); });
+  });
+  var blob = nf430Blob(e);
+  [[/world juniors/i, "WORLD JUNIORS"], [/super bowl/i, "SUPER BOWL"], [/stanley cup/i, "STANLEY CUP"], [/world series/i, "WORLD SERIES"],
+   [/world cup/i, "WORLD CUP"], [/grey cup/i, "GREY CUP"], [/winter classic/i, "WINTER CLASSIC"], [/olympics?/i, "OLYMPIC"],
+   [/united cup/i, "UNITED CUP"], [/four nations/i, "FOUR NATIONS"], [/all star/i, "ALL STAR"], [/march madness/i, "MARCH MADNESS"],
+   [/new year/i, "NEW YEAR"], [/rockin.? eve/i, "ROCKIN"], [/wrestlemania/i, "WRESTLEMANIA"], [/kentucky derby/i, "KENTUCKY DERBY"]].forEach(function (p) {
+    if (p[0].test(blob)) { if (!seen[p[1]]) { seen[p[1]] = 1; out.push(p[1]); } }
+  });
+  ((q && q.words) || (e.q && e.q.words) || []).forEach(function (w) { var raw = String(Array.isArray(w) ? w[0] : w); if (raw.length >= 4) add(raw, 4); });
+  title.toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").split(/\s+/).forEach(function (w) { if (w.length >= 4) add(w, 4); });
+  try { e._kw431 = out; e._kwq431 = q; } catch (x) {}
+  return out;
+}
+function nf430TextNamesEvent(e, q, text) {
+  var t = nf430KwNorm(text);
+  if (!t) return false;
+  var h = " " + t + " ";
+  var kws = nf430EventKeywords(e, q);
+  for (var i = 0; i < kws.length; i++) if (h.indexOf(" " + kws[i] + " ") >= 0) return true;
+  return false;
+}
+/* Hard rule: an overflow / PPV / numbered slot is only a candidate when its name or its CURRENT guide title
+   explicitly names the event (team / matchup / event keyword). Applies to live AND upcoming events. */
+function nf430SlotAllowed(ch, e, q) {
+  if (!e) return false;
+  var u = String(ch.up || ch.n || "");
+  if (nf430TextNamesEvent(e, q, u)) return true;
+  var gt = "";
+  try { gt = nf430EpgRealTitle(ch); } catch (x) { gt = ""; }
+  return !!(gt && nf430TextNamesEvent(e, q, gt));
+}
+
 function nf430IsOverflow(u) {
   if (/\b(TSN|RDS|SN|SPORTSNET|ESPN|DAZN)\s*(\+|PLUS)\b/.test(u)) return true;
   if (/\(\s*(TSN|SN|SPORTSNET|RDS)\s*\+/.test(u)) return true;
@@ -1144,19 +1284,32 @@ function nf430IsOverflow(u) {
 function nf430LinearBroadcaster(u, def) {
   if (!def || !def.re || !def.re.test(u)) return false;
   if (def.plus && def.plus.test(u)) return false;
-  if (nf430IsOverflow(u)) return false;
-  return true;
+  var k = def.key || "";
+  var memo = NF430_LB[u];
+  if (memo !== undefined && memo[k] !== undefined) return memo[k];
+  var r = !(nf430IsOverflow(u) || nf430OverflowName(u));
+  if (!memo) { if (NF430_LB_N > 40000) { NF430_LB = {}; NF430_LB_N = 0; } memo = NF430_LB[u] = {}; NF430_LB_N++; }
+  memo[k] = r;
+  return r;
 }
+var NF430_LB = {}, NF430_LB_N = 0;
 function nf430TeamsOf(title) {
   var t = String(title || "");
   var m = t.match(/:\s*(.+?)\s+(?:vs\.?|v\.|at)\s+(.+)$/i) || t.match(/^(.+?)\s+(?:vs\.?|at)\s+(.+)$/i);
   if (!m) return [];
   return [m[1], m[2]].map(function (x) { return String(x).replace(/\s+/g, " ").trim().toUpperCase(); }).filter(Boolean);
 }
+var NF430_HAY = {}, NF430_HAY_N = 0;
 function nf430PhraseIn(hay, phrase) {
-  var p = String(phrase || "").toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  var p = nf430KwNorm(phrase);
   if (!p) return false;
-  var h = " " + String(hay || "").toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").replace(/\s+/g, " ") + " ";
+  var hs = String(hay || "");
+  var h = NF430_HAY[hs];
+  if (h === undefined) {
+    h = " " + nf430KwNorm(hs) + " ";
+    if (NF430_HAY_N > 60000) { NF430_HAY = {}; NF430_HAY_N = 0; }
+    NF430_HAY[hs] = h; NF430_HAY_N++;
+  }
   return h.indexOf(" " + p + " ") >= 0;
 }
 function nf430TeamHit(u, tm) {
@@ -1172,11 +1325,14 @@ function nf430DistinctiveTeam(tm) {
 }
 function nf430EventSpecific(e, q, u) {
   var title = String((e && (e.title || e.n)) || "");
-  var teams = nf430TeamsOf(title);
-  var hits = teams.filter(function (tm) { return nf430TeamHit(u, tm); });
-  var strong = hits.filter(nf430DistinctiveTeam);
+  var teams = e && e._tm431 && e._tmT431 === title ? e._tm431 : nf430TeamsOf(title);
+  if (e && e._tm431 !== teams) { try { e._tm431 = teams; e._tmT431 = title; } catch (xT) {} }
   var tourney = /WORLD JUNIORS|\bIIHF\b/.test(u);
   if (teams.length >= 2) {
+    var hits = [], strong = [], ti;
+    for (ti = 0; ti < teams.length; ti++) {
+      if (nf430TeamHit(u, teams[ti])) { hits.push(teams[ti]); if (nf430DistinctiveTeam(teams[ti])) strong.push(teams[ti]); }
+    }
     if (/\bVS\.?\b/.test(u) && hits.length === 0) return null;
     if (hits.length >= 2) return { s: 62, why: hits.map(function (t) { return t.toLowerCase(); }) };
     if (strong.length >= 1) return { s: 52, why: strong.map(function (t) { return t.toLowerCase(); }) };
@@ -1211,9 +1367,210 @@ function nf430NetOrderBonus(defs, idx) {
   if (idx < 0) return 0;
   return Math.max(0, 15 - idx * 5);
 }
+function nf430ListedIdxCh(ch, defs, u) {
+  if (ch._liD431 === defs) return ch._liI431;
+  var r = nf430ListedIdx(defs, u);
+  try { ch._liD431 = defs; ch._liI431 = r; } catch (x) {}
+  return r;
+}
 function nf430ListedIdx(defs, u) {
-  for (var i = 0; i < defs.length; i++) if (nf430LinearBroadcaster(u, defs[i])) return i;
+  for (var i = 0; i < defs.length; i++) {
+    var def = defs[i];
+    if (def && def.re && def.re.test(u) && nf430LinearBroadcaster(u, def)) return i;
+  }
   return -1;
+}
+/* ---------- 4.33 pre-indexed channel pool ----------
+   Matching used to scan all of CH.all (8,500-38,000 channels) for every event on every render.
+   Build ONCE (keyed on CH.all identity/length + dead list + session failures) a small pool:
+   - linearPool: alive, non-slot channels in enabled CA/US/UK/EN categories (broadcasters, sports, news)
+   - slotPool:   alive overflow / PPV / numbered slots (only usable when they name the event)
+   Everything else (foreign entertainment, movies, kids, 24/7 loops ...) can never be a broadcaster match
+   and is only relevant when its name carries event text, which slotPool / named channels cover. */
+var NF430_POOL_CODES = { CA: 1, US: 1, UK: 1, EN: 1, PPV: 1 };
+/* Category types that can never carry a live sports / news / awards broadcast */
+var NF430_POOL_SKIP_TYPE = /movie|kid|music|documentary|24\/7|adult|radio|religio/i;
+/* ...unless the channel name itself is a major broadcaster / sports network */
+var NF430_POOL_NET_RE = /\b(?:TSN|RDS|SPORTSNET|SN\s*(?:1|360)|NHL|NBA|MLB|NFL|ESPN|ABC|CBS|NBC|FOX|CTV|CBC|TNT|TBS|CITY|GLOBAL|BBC|ITV|SKY\s*SPORTS|DAZN|SPORTSNET|SPORTS?\s*NET|OLYMPIC|EUROSPORT|USA\s*NETWORK|NEWS)/;
+var NF430_POOL_LINEAR_TYPE = /sports|news|ppv|events|entertainment|general|local/i;
+NF430.pool = null;
+function nf430PoolVer() {
+  var dN = 0, dT = 0;
+  try { if (typeof NF422 !== "undefined" && NF422) { dN = NF422.deadN || 0; dT = NF422.deadT || 0; } } catch (e) {}
+  return dN + ":" + dT + ":" + NF430.badVer;
+}
+function nf430BuildPool() {
+  var all = (typeof CH !== "undefined" && CH.all) || [];
+  var linear = [], slots = [], scan = [];
+  for (var i = 0; i < all.length; i++) {
+    var ch = all[i];
+    if (!ch || !ch.id || !nf430ChanAlive(ch)) continue;
+    var slot = nf430IsOverflowSlot(ch);
+    var code = nf430FeedCode(ch);
+    if (slot) { slots.push(ch); scan.push(ch); continue; }
+    if (code && !NF430_POOL_CODES[code]) continue;
+    var c = null;
+    try { c = typeof chanCat === "function" ? chanCat(ch) : null; } catch (x) { c = null; }
+    var lt = c ? String(c.ltype || "") : "";
+    var u = String(ch.up || ch.n || "").toUpperCase();
+    if (lt && NF430_POOL_SKIP_TYPE.test(lt) && !NF430_POOL_NET_RE.test(u)) continue;
+    if (lt && !NF430_POOL_LINEAR_TYPE.test(lt) && !NF430_POOL_NET_RE.test(u)) continue;
+    linear.push(ch); scan.push(ch);
+  }
+  NF430.pool = { all: all, len: all.length, ver: nf430PoolVer(), linear: linear, slots: slots, scan: scan };
+  return NF430.pool;
+}
+function nf430GetPool() {
+  var all = (typeof CH !== "undefined" && CH.all) || null;
+  var p = NF430.pool;
+  if (p && p.all === all && p.len === (all ? all.length : 0) && p.ver === nf430PoolVer()) return p;
+  return nf430BuildPool();
+}
+function nf430ScanPool() {
+  if (typeof CH === "undefined" || !CH.all) return [];
+  return nf430GetPool().scan;
+}
+
+/* Candidate pre-selection: token index over the scan pool + broadcaster buckets.
+   An event only ever looks at channels that share a word with its keywords, plus the buckets of its listed networks. */
+var NF430_BUCKET_RES = [
+  /NHL\s*(NETWORK|CHANNEL|NET)\b/, /SPORTSNET|\bSN\s*(1|360|E|O|P|W)?\b/, /\bTSN\b/, /\bRDS\b/, /TVA\s*SPORTS/, /\bCBC\b/,
+  /\bESPN\b/, /\bABC\b/, /\bCBS\b/, /\bNBC\b/, /\bFOX\b/, /\bTNT\b/, /\bTBS\b/, /\bCNN\b/, /\bCTV\b/, /\bCITY\s*TV\b|\bCITYTV\b/,
+  /\bDAZN\b/, /\bBBC\b/, /\bUSA\b/, /\bGLOBAL\b/, /\bNBA\b/, /\bNFL\b/, /\bMLB\b/, /SKY\s*SPORTS/
+];
+var NF430_MAYBE_NET_RE = /TSN|RDS|SPORTSNET|\bSN|NHL|TVA|CBC|ESPN|ABC|CBS|NBC|FOX|TNT|TBS|CNN|CTV|CITY|DAZN|BBC|USA|GLOBAL|NBA|NFL|MLB|SKY/;
+function nf430MaybeNet(h) { return NF430_MAYBE_NET_RE.test(h); }
+function nf430IndexPool(p) {
+  if (p.tok) return p;
+  var tok = {}, buckets = [], epgSlots = [], i, j;
+  for (i = 0; i < NF430_BUCKET_RES.length; i++) buckets.push([]);
+  for (i = 0; i < p.scan.length; i++) {
+    var ch = p.scan[i];
+    var u = String(ch.up || ch.n || "").toUpperCase();
+    var h = nf430KwNorm(u);
+    ch._hay431 = " " + h + " ";
+    var words = h.split(" "), seenW = {};
+    for (j = 0; j < words.length; j++) {
+      var w = words[j];
+      if (w.length < 2 || seenW[w]) continue;
+      seenW[w] = 1;
+      (tok[w] = tok[w] || []).push(ch);
+    }
+    if (!nf430IsOverflowSlot(ch) && nf430MaybeNet(h)) {
+      for (j = 0; j < NF430_BUCKET_RES.length; j++) if (NF430_BUCKET_RES[j].test(u)) buckets[j].push(ch);
+    }
+  }
+  p.tok = tok; p.buckets = buckets; p.stamp = {};
+  p.stampN = 0;
+  return p;
+}
+function nf430EpgKnown(ch) {
+  try {
+    var c = NF430.epg[ch.id];
+    if (c && c.v) return true;
+    var e4 = typeof EV4 !== "undefined" && EV4 && EV4.epg && EV4.epg[ch.id];
+    if (e4 && e4.v) return true;
+    var g = typeof EPG !== "undefined" && EPG && EPG.c && EPG.c[ch.id];
+    if (g && g.v) return true;
+  } catch (e) {}
+  return false;
+}
+/* Channels worth testing for this event (superset of every possible match) */
+function nf430Candidates(e, q, defs, kind) {
+  if (typeof CH === "undefined" || !CH.all) return [];
+  var p = nf430IndexPool(nf430GetPool());
+  var stamp = {}, out = [], i, j;   /* unique object per call: never collides across pool rebuilds */
+  function add(ch) { if (ch._st431 === stamp) return; ch._st431 = stamp; out.push(ch); }
+  var kws = nf430EventKeywords(e, q);
+  for (i = 0; i < kws.length; i++) {
+    var kw = kws[i], first = kw.split(" ")[0];
+    var lst = p.tok[first];
+    if (!lst) continue;
+    var phrase = kw.indexOf(" ") >= 0 ? " " + kw + " " : null;
+    for (j = 0; j < lst.length; j++) {
+      if (phrase && lst[j]._hay431.indexOf(phrase) < 0) continue;
+      add(lst[j]);
+    }
+  }
+  /* listed broadcasters (linear only) */
+  var res = [];
+  (defs || []).forEach(function (d) { if (d && d.re) res.push(d.re); });
+  if (kind === "football") res.push(/\bTSN\b/);
+  /* Use the pre-built broadcaster buckets when the network regex is one of them; otherwise scan linear channels */
+  var scanLinear = false;
+  for (j = 0; j < res.length; j++) {
+    var bi = -1, src = String(res[j]);
+    for (i = 0; i < NF430_BUCKET_RES.length; i++) if (String(NF430_BUCKET_RES[i]) === src) { bi = i; break; }
+    if (bi < 0) {
+      /* a listed-network regex that contains a bucket regex (e.g. TSN alias) */
+      for (i = 0; i < NF430_BUCKET_RES.length; i++) if (src.indexOf(String(NF430_BUCKET_RES[i]).slice(1, -1)) >= 0) { bi = i; break; }
+    }
+    if (bi < 0) {
+      /* bucket whose pattern matches every channel this network regex can match: test the bucket regex on the network key */
+      var dk = String((defs && defs[j] && defs[j].key) || "");
+      if (kind === "football" && j === res.length - 1 && String(res[j]) === String(/\bTSN\b/)) dk = "TSN";
+      for (i = 0; dk && i < NF430_BUCKET_RES.length; i++) if (NF430_BUCKET_RES[i].test(dk)) { bi = i; break; }
+    }
+    if (bi < 0) { scanLinear = true; break; }
+    var bk = p.buckets[bi];
+    for (i = 0; i < bk.length; i++) {
+      if (res[j].test(String(bk[i].up || bk[i].n || "").toUpperCase())) add(bk[i]);
+    }
+  }
+  if (scanLinear) {
+    for (i = 0; i < p.linear.length; i++) {
+      var ch = p.linear[i];
+      if (ch._st431 === stamp) continue;
+      var u = String(ch.up || ch.n || "").toUpperCase();
+      for (j = 0; j < res.length; j++) if (res[j].test(u)) { add(ch); break; }
+    }
+  }
+  /* slots / channels whose CURRENT guide title may name the event */
+  if (nf430AnyEpg()) {
+    for (i = 0; i < p.scan.length; i++) {
+      var c2 = p.scan[i];
+      if (c2._st431 === stamp) continue;
+      if (nf430EpgKnown(c2)) add(c2);
+    }
+  }
+  return out;
+}
+function nf430AnyEpg() {
+  var now = Date.now();
+  if (NF430.anyEpgT && now - NF430.anyEpgT < 2000) return NF430.anyEpgV;
+  var v = nf430AnyEpgRaw();
+  NF430.anyEpgT = now; NF430.anyEpgV = v;
+  return v;
+}
+function nf430AnyEpgRaw() {
+  try { for (var k in NF430.epg) { if (NF430.epg[k] && NF430.epg[k].v) return true; } } catch (e) {}
+  try { if (typeof EV4 !== "undefined" && EV4 && EV4.epg) { for (var k2 in EV4.epg) { if (EV4.epg[k2] && EV4.epg[k2].v) return true; } } } catch (e2) {}
+  try { if (typeof EPG !== "undefined" && EPG && EPG.c) { for (var k3 in EPG.c) { if (EPG.c[k3] && EPG.c[k3].v) return true; } } } catch (e3) {}
+  return false;
+}
+
+function nf430TsnBucket() {
+  if (typeof CH === "undefined" || !CH.all) return [];
+  var p = nf430IndexPool(nf430GetPool());
+  return p.buckets[2] || [];
+}
+function nf430HayHasKeyword(ch, e, q) {
+  var h = ch._hay431;
+  if (h === undefined) h = " " + nf430KwNorm(ch.up || ch.n || "") + " ";
+  var kws = nf430EventKeywords(e, q);
+  for (var i = 0; i < kws.length; i++) if (h.indexOf(" " + kws[i] + " ") >= 0) return true;
+  if (h.indexOf(" JUNIORS ") >= 0 || h.indexOf(" IIHF ") >= 0) return true;
+  return false;
+}
+function nf430DefsFor(e, q) {
+  if (e && e._defs431 && e._defsq431 === q) return e._defs431;
+  var d = nf430NetsOf(e, q).map(nf430NetDef).filter(Boolean);
+  try { if (e) { e._defs431 = d; e._defsq431 = q; } } catch (x) {}
+  return d;
+}
+function nf430MaybeListed(defs, u) {
+  for (var i = 0; i < defs.length; i++) if (defs[i] && defs[i].re && defs[i].re.test(u)) return true;
+  return false;
 }
 function nf430MatchEvent(e, q) {
   q = q || (e && e.q) || (typeof gameQuery === "function" && e ? gameQuery(e) : {}) || {};
@@ -1224,6 +1581,7 @@ function nf430MatchEvent(e, q) {
   if (e && e.chs && e.chs.length) {
     e.chs.forEach(function (ch) {
       if (!ch || seen[ch.id] || !nf430ChanAlive(ch)) return;
+      if (nf430IsOverflowSlot(ch) && !nf430SlotAllowed(ch, e, q)) { seen[ch.id] = 1; return; }
       seen[ch.id] = 1;
       var dm = { ch: nf430NormChan(ch), s: 90 + nf430ReliabilityBonus(ch), why: ["event feed"], kind: "event" };
       if (nf430EpgConfirms(ch, e, q)) { dm.s += 40; dm.epgOk = true; dm.why = ["guide: on now", "event feed"]; }
@@ -1233,27 +1591,37 @@ function nf430MatchEvent(e, q) {
   }
   if (typeof CH === "undefined" || !CH.all) { out = nf430VetList(out, e, q); return out; }
   var kind = nf430SportKind(e);
-  var defs = nf430NetsOf(e, q).map(nf430NetDef).filter(Boolean);
-  CH.all.forEach(function (ch) {
+  var defs = nf430DefsFor(e, q);
+  nf430Candidates(e, q, defs, kind).forEach(function (ch) {
     if (!ch || seen[ch.id] || !nf430ChanAlive(ch)) return;
     var u = String(ch.up || ch.n || "").toUpperCase();
     var catTxt = nf430CatText(ch);
-    var overflow = nf430IsOverflow(u);
+    var slot = nf430IsOverflowSlot(ch);
+    var overflow = slot || nf430IsOverflow(u);
+    /* Hard rule: overflow / PPV / numbered slots only when they explicitly name this event */
+    if (slot && !nf430SlotAllowed(ch, e, q)) return;
+    if (!slot && !overflow && !nf430HayHasKeyword(ch, e, q) && !nf430MaybeListed(defs, u) && !(nf430AnyEpg() && nf430EpgKnown(ch))) return;
     var broadcaster = null, bIdx = -1;
     if (!overflow) {
-      bIdx = nf430ListedIdx(defs, u);
+      bIdx = nf430ListedIdxCh(ch, defs, u);
       if (bIdx >= 0) broadcaster = defs[bIdx];
     }
     if (nf430Conflict(kind, u, catTxt, !!broadcaster)) return;
-    var specific = nf430EventSpecific(e, q, u);
+    var specific = null;
+    if (broadcaster) {
+      if (nf430HayHasKeyword(ch, e, q)) specific = nf430EventSpecific(e, q, u);
+    } else if (nf430HayHasKeyword(ch, e, q)) {
+      specific = nf430EventSpecific(e, q, u);
+    }
     /* Overflow / PPV slot whose name lacks the event can still be confirmed by its current guide listing */
     var epgSpecific = null;
-    if (!specific && (overflow || nf430SlotChannel(ch))) {
+    if (!specific && nf430AnyEpg() && (overflow || nf430SlotChannel(ch))) {
       var gt = nf430EpgRealTitle(ch);
       if (gt) { try { epgSpecific = nf430EventSpecific(e, q, gt.toUpperCase()); } catch (xG) { epgSpecific = null; } }
     }
     if (overflow && !specific && !epgSpecific) return;
     if (!broadcaster && !specific && epgSpecific) specific = epgSpecific;
+    if (!broadcaster && !specific && slot && nf430SlotAllowed(ch, e, q)) specific = { s: 50, why: ["event slot"] };
     if (!broadcaster && !specific) return;
 
     /* Always-on linear CA/US HD broadcasters outrank overflow/PPV slots (which are often empty when not live) */
@@ -1281,10 +1649,10 @@ function nf430MatchEvent(e, q) {
   /* NFL / football: if none of the listed broadcasters exists in the channel list, fall back to TSN (Canadian NFL carrier) */
   if (kind === "football" && defs.length && !out.some(function (m) { return m.kind === "broadcaster"; })) {
     var tsnDef = nf430NetDef("TSN");
-    CH.all.forEach(function (ch) {
+    nf430TsnBucket().forEach(function (ch) {
       if (!ch || seen[ch.id] || !nf430ChanAlive(ch)) return;
       var u2 = String(ch.up || ch.n || "").toUpperCase();
-      if (nf430IsOverflow(u2) || !nf430LinearBroadcaster(u2, tsnDef)) return;
+      if (nf430IsOverflowSlot(ch) || nf430IsOverflow(u2) || !nf430LinearBroadcaster(u2, tsnDef)) return;
       seen[ch.id] = 1;
       out.push({ ch: nf430NormChan(ch), s: 40 + nf430ReliabilityBonus(ch), why: ["TSN", "fallback"], kind: "broadcaster" });
       nf430EpgWant(ch);
@@ -1323,10 +1691,20 @@ if (_ev4Match430) {
     if (!e) return [];
     var dver = nf430DeadVer();
     if (e._m430 && e._mv430 === CH.all && e._md430 === dver) return e._m430;
+    var ckey = null;
+    try {
+      var liveK = (typeof ev4Live === "function" && ev4Live(e)) ? "L" : "U";
+      ckey = [e.title || e.n || "", (e.nets || []).join(","), liveK, e.home && (e.home.full || e.home) || "", e.away && (e.away.full || e.away) || "",
+        e.chs && e.chs.length ? e.chs.map(function (c) { return c && c.id; }).join(",") : "", dver, CH.all ? CH.all.length : 0].join("|");
+      if (NF430.mcVer !== dver || NF430.mcAll !== CH.all) { NF430.mc = {}; NF430.mcVer = dver; NF430.mcAll = CH.all; NF430.mcN = 0; }
+      var hit = NF430.mc && NF430.mc[ckey];
+      if (hit) { e._m430 = hit; e._mv430 = CH.all; e._md430 = dver; return hit; }
+    } catch (xK) { ckey = null; }
     var m = [], seen = {};
     if (e.chs && e.chs.length) {
       e.chs.forEach(function (ch) {
         if (!ch || seen[ch.id] || !nf430ChanAlive(ch)) return;
+        if (nf430IsOverflowSlot(ch) && !nf430SlotAllowed(ch, e, e.q)) { seen[ch.id] = 1; return; }
         seen[ch.id] = 1;
         var dmx = { ch: nf430NormChan(ch), s: 90 + nf430ReliabilityBonus(ch), why: ["direct"], kind: "event" };
         if (nf430EpgConfirms(ch, e, e.q)) { dmx.s += 40; dmx.epgOk = true; dmx.why = ["guide: on now", "direct"]; }
@@ -1348,6 +1726,7 @@ if (_ev4Match430) {
     m.sort(function (a, b) { return (b.s || 0) - (a.s || 0); });
     m = m.slice(0, 10);
     if (CH.all) { e._m430 = m; e._mv430 = CH.all; e._md430 = dver; }
+    if (ckey && CH.all) { try { if (NF430.mcN > 2000) { NF430.mc = {}; NF430.mcN = 0; } NF430.mc[ckey] = m; NF430.mcN++; } catch (xS) {} }
     return m;
   };
 }
@@ -1693,6 +2072,34 @@ function nf430CardEl(e, focused, selected) {
   return card;
 }
 
+
+/* ---------- 4.33 instant D-pad focus: toggle classes only, never rebuild the grid on a move ---------- */
+function nf430ClsHas(el, c) { return (" " + String(el.className || "") + " ").indexOf(" " + c + " ") >= 0; }
+function nf430ClsSet(el, c, on) {
+  if (!el) return;
+  var has = nf430ClsHas(el, c);
+  if (on && !has) el.className = String(el.className || "") + " " + c;
+  else if (!on && has) el.className = (" " + String(el.className || "") + " ").replace(" " + c + " ", " ").replace(/^\s+|\s+$/g, "");
+}
+/* Returns true when focus moved without touching the DOM structure */
+function nf430FocusGridFast(prevCi) {
+  try {
+    if (!NF430.cardEls || NF430.domRows !== LG.rows || NF430.domCol !== "c" || LG.col !== "c") return false;
+    if (NF430.domZone !== V.zone) return false;
+    var vrows = nf430VisualRows(LG.rows);
+    var pos = nf430FindCardPos(vrows, LG.ci);
+    if (pos.vr < 0) return false;
+    var win = nf430GridWindow(vrows, pos.vr, NF430.vtop, 744);
+    if (win.start !== NF430.domStart || win.end !== NF430.domEnd) return false;
+    var oldEl = NF430.cardEls[prevCi], newEl = NF430.cardEls[LG.ci];
+    if (!newEl) return false;
+    if (oldEl && oldEl !== newEl) { nf430ClsSet(oldEl, "f", false); nf430ClsSet(oldEl, "sel", false); }
+    nf430ClsSet(newEl, "sel", true);
+    nf430ClsSet(newEl, "f", V.zone === "lg");
+    NF430.domCi = LG.ci;
+    return true;
+  } catch (e) { return false; }
+}
 /* Hook lgBuildGroups: rename up420 to "★ Live & Upcoming" and remove redundant old "events" tile */
 if (typeof lgBuildGroups === "function") {
   var _lgBuildGroups430 = lgBuildGroups;
@@ -1792,6 +2199,7 @@ if (typeof lgDrawChans === "function") {
     NF430.vtop = win.start;
 
     var grid = ce("div", "nf430-grid");
+    NF430.cardEls = {};
     for (var vi = win.start; vi < win.end; vi++) {
       var vr = vrows[vi];
       if (vr.type === "hdr") {
@@ -1802,19 +2210,25 @@ if (typeof lgDrawChans === "function") {
       } else if (vr.type === "full") {
         var rIdx = vr.idxs[0];
         var focF = rIdx === LG.ci && V.zone === "lg" && LG.col === "c";
-        grid.appendChild(lgRowEl(LG.rows[rIdx], focF, false));
+        var jel = lgRowEl(LG.rows[rIdx], focF, false);
+        NF430.cardEls[rIdx] = jel;
+        grid.appendChild(jel);
       } else if (vr.type === "pair") {
         var rowDiv = ce("div", "nf430-grid-row");
         vr.idxs.forEach(function (idx) {
           var r = LG.rows[idx];
           var focC = idx === LG.ci && V.zone === "lg" && LG.col === "c";
           var selC = idx === LG.ci && LG.col === "c";
-          rowDiv.appendChild(nf430CardEl(r.ev4, focC, selC));
+          var cel = nf430CardEl(r.ev4, focC, selC);
+          NF430.cardEls[idx] = cel;
+          rowDiv.appendChild(cel);
         });
         grid.appendChild(rowDiv);
       }
     }
     box.appendChild(grid);
+    NF430.domRows = LG.rows; NF430.domCol = LG.col; NF430.domStart = win.start; NF430.domEnd = win.end;
+    NF430.domZone = V.zone; NF430.domCi = LG.ci;
 
     if (win.start > 0) box.appendChild(ce("div", "lg-more up nf430-up", "\u25B2"));
     if (win.end < vrows.length) box.appendChild(ce("div", "lg-more dn", "\u25BC"));
@@ -1900,7 +2314,12 @@ if (typeof lgKey === "function") {
     if (LG.col === "c") {
       if (k === "up" || k === "down" || k === "left" || k === "right") {
         var nxt = nf430GridMove(LG.rows, LG.ci, k);
-        if (nxt >= 0) { LG.ci = nxt; lgDrawChans(); lgHint(); return; }
+        if (nxt >= 0) {
+          var prevCi = LG.ci;
+          LG.ci = nxt;
+          if (!nf430FocusGridFast(prevCi)) lgDrawChans();
+          return;
+        }
         if (nxt === -2) { LG.col = "g"; lgDrawGroups(); lgDrawChans(); lgHint(); return; }
         if (nxt === -3) { LG.col = "f"; NF430.vtop = 0; lgDrawChans(); lgHint(); return; }
         return;

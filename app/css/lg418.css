@@ -82,3 +82,7 @@ body.lg-on #lv-dock{display:none}
 #lg .ev4p-cn{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #lg .ev4p-cc{flex:none;font:600 16px/1 sans-serif;color:#8a8a92}
 #lg .ev4p-none{font:500 20px/1.3 sans-serif;color:#9a9aa2}
+
+/* 4.33: cheap painting on Tizen - isolate row layout, no animated focus */
+#lg .lg-row,#lg .lg-grow,#lg .lg-c,#lg .lg-g,#lg .lg-p{contain:layout style paint}
+#lg .lg-row,#lg .lg-grow{transition:none}

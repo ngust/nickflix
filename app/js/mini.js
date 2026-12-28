@@ -117,7 +117,9 @@ window.addEventListener("load", function () {
     if (want) {
       try { playMini(); } catch (e) {}
       /* Defer AVPlay open slightly so the intro paints frame 0 cleanly without main-thread stutter */
-      return setTimeout(function () { _sp(title, urls, vod, resumeMs); }, 90);
+      /* 4.33: 180 ms (was 90) - AVPlay open()/prepareAsync() is heavy on the TV's single JS thread; letting the sting's first
+         frames paint first avoids the hitch at the start. Playback itself is ready well before the ~3 s sting ends. */
+      return setTimeout(function () { _sp(title, urls, vod, resumeMs); }, 180);
     }
     return _sp(title, urls, vod, resumeMs);
   };

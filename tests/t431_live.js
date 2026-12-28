@@ -320,3 +320,101 @@ console.log("ALL LIVE MATCHER AND IMPORTANCE TESTS PASSED");
   assert(!r7.some((x) => /TSN/.test(x)), "TSN not offered when unlisted and ABC/ESPN/CTV exist: " + r7.join(" | "));
   console.log("SUPER BOWL BROADCASTER ORDER TESTS PASSED");
 }
+
+/* ---------- 4.33 "NO EVENT" overflow / PPV / numbered slots are never offered unless they name the event ---------- */
+{
+  const now = Date.now();
+  const mk = (id, n, c) => ({ id, c: c || 5, n, up: n.toUpperCase(), e: 1 });
+  const base = [
+    mk(401, "CA: TSN 1 HD"), mk(402, "CA: TSN 2 HD"), mk(403, "CA: RDS HD"), mk(404, "SPORTSNET ONE HD"), mk(405, "NHL NETWORK HD")
+  ];
+  const slots = [
+    mk(410, "CA TSN+ 30", 2), mk(411, ":Sportsnet+ 15", 2), mk(412, "NHL PPV 02", 2), mk(413, "LIVE EVENT 04", 2),
+    mk(414, "ESPN+ 12", 2), mk(415, ":NBA 09", 2), mk(416, ":Paramount+ 12", 2), mk(417, "DAZN 04", 2),
+    mk(418, "CA SN+ 26", 2), mk(419, "CA (SN+ 031) | (2098-12-31 08:00:06)", 2), mk(420, "PPV EVENT 34:", 2),
+    mk(421, "UFC PPV 03", 2), mk(422, "NBA LEAGUE PASS 08", 2)
+  ];
+  const named = mk(430, "CA (TSN+ 012) | World Juniors: Canada vs Latvia", 2);
+  const namedEpg = mk(431, "CA (TSN+ 051)", 2);
+  const otherGame = mk(432, "CA (SN+ 012) | Philadelphia @ Vancouver", 2);
+  const catsX = { 2: { title: "TSN+ Event", code: "CA", ltype: "PPV & Events" }, 5: { title: "Sports", code: "CA", ltype: "Sports" } };
+  const chans = base.concat(slots, [named, namedEpg, otherGame]);
+  const sbx = Object.assign({}, sb, { CH: { all: chans }, chanCat: (ch) => catsX[ch.c] || null, EV4: { items: [], run: false, t: now, epg: {} } });
+  vm.createContext(sbx);
+  vm.runInContext(SRC, sbx, { filename: "nf430_live.js" });
+  const slot = (title) => [{ t: title, s: now - 1800000, e: now + 1800000 }];
+  // blank / generic guides on the bare slots
+  sbx.nf430EpgStore(410, slot(""));
+  sbx.nf430EpgStore(411, slot("Sportsnet Central"));
+  sbx.nf430EpgStore(412, []);
+  sbx.nf430EpgStore(431, slot("World Juniors: Canada vs Latvia"));
+
+  const live = { id: "wj_live433", title: "World Juniors: Canada vs Latvia", nets: ["TSN", "RDS"], start: now - 1800000, state: "in", dur: 3 * 3600000 };
+  const up = { id: "wj_up433", title: "World Juniors: Canada vs Latvia", nets: ["TSN", "RDS"], start: now + 3 * 3600000, state: "pre" };
+  for (const [label, ev] of [["live", live], ["upcoming", up]]) {
+    const m = sbx.ev4Match(ev);
+    const ids = m.map((x) => x.ch.id);
+    slots.forEach((s) => assert(!ids.includes(s.id), label + ": bare slot '" + s.n + "' must be excluded, got " + m.map((x) => x.ch.n).join(" | ")));
+    assert(!ids.includes(432), label + ": slot naming a different game excluded");
+    assert(ids.includes(401) && ids.includes(403), label + ": linear TSN / RDS kept: " + m.map((x) => x.ch.n).join(" | "));
+    if (label === "live") {
+      assert(ids.includes(430), "live: slot whose name says 'Canada vs Latvia' kept");
+      assert(ids.includes(431), "live: slot whose current guide says 'Canada vs Latvia' kept");
+    }
+    console.log("4.33 " + label + " World Juniors feeds:", m.map((x) => x.ch.n).join(" | "));
+  }
+  // Direct event channels (e.chs), e.g. the UFC hub / provider feeds, are vetted too
+  const direct = Object.assign({}, live, { id: "wj_direct433", chs: [slots[0], slots[3], named] });
+  const dids = sbx.ev4Match(direct).map((x) => x.ch.id);
+  assert(!dids.includes(410) && !dids.includes(413), "direct bare slots excluded");
+  assert(dids.includes(430), "direct slot naming the game kept");
+  // Detector sanity
+  ["CA TSN+ 30", ":Sportsnet+ 15", "NHL PPV 02", "LIVE EVENT 04", "ESPN+ 12", ":NBA 09"].forEach((n) => assert(sbx.nf430IsOverflowSlot(mk(1, n, 2)), "overflow slot detected: " + n));
+  ["CA: TSN 1 HD", "TSN 5", "RDS HD", "SPORTSNET ONE HD", "SPORTSNET 360 HD", "NHL NETWORK HD", "CA: TSN 1 VIP BACKUP SD"].forEach((n) => assert(!sbx.nf430IsOverflowSlot(mk(1, n, 5)), "linear channel not a slot: " + n));
+  console.log("NO EVENT SLOT EXCLUSION TESTS PASSED");
+}
+
+/* ---------- 4.33 pre-indexed matching benchmark: 8,500 channels x 70 events ---------- */
+{
+  const dumpPath = process.env.NF_LIVEDUMP || "/workspace/livedump.json";
+  let chans = null, catsB = {};
+  if (fs.existsSync(dumpPath)) {
+    const d = JSON.parse(fs.readFileSync(dumpPath, "utf8"));
+    d.cs.forEach((c) => { catsB[c.id] = { title: c.t, code: c.code, ltype: c.lt }; });
+    chans = d.ch.filter((c) => !c.ad && ["CA", "US", "UK", "EN"].includes((catsB[c.c] || {}).code)).slice(0, 8500)
+      .map((c) => ({ id: c.id, n: c.n, c: c.c, up: String(c.n).toUpperCase() }));
+  }
+  if (!chans || chans.length < 8500) {
+    // synthetic 8,500-channel catalogue
+    chans = []; catsB = { 1: { title: "Sports", code: "CA", ltype: "Sports" }, 2: { title: "TSN+ Event", code: "CA", ltype: "PPV & Events" }, 3: { title: "Entertainment", code: "US", ltype: "Entertainment & general" } };
+    const lin = ["CA: TSN 1 HD", "CA: TSN 2 HD", "CA: RDS HD", "SPORTSNET ONE HD", "US| ABC East FHD", "US| ESPN HD", "CTV HD", "NHL NETWORK HD"];
+    for (let i = 0; i < 8500; i++) {
+      const n = i % 5 === 0 ? "CA (TSN+ " + String(i % 100).padStart(3, "0") + ")" : i % 5 === 1 ? ":Sportsnet+ " + String(i % 50).padStart(2, "0")
+        : i % 5 === 2 ? lin[i % lin.length] : "US| CHANNEL " + i + " HD";
+      chans.push({ id: 10000 + i, c: i % 5 < 2 ? 2 : i % 5 === 2 ? 1 : 3, n, up: n.toUpperCase() });
+    }
+  }
+  assert.strictEqual(chans.length, 8500, "benchmark uses 8,500 channels");
+  const sbb = Object.assign({}, sb, { CH: { all: chans }, chanCat: (ch) => catsB[ch.c] || null });
+  vm.createContext(sbb);
+  vm.runInContext(SRC, sbb, { filename: "nf430_live.js" });
+  const now = Date.now();
+  const titles = [["World Juniors: Canada vs Latvia", ["TSN", "RDS"]], ["NHL: Vancouver Canucks at Edmonton Oilers", ["Sportsnet"]], ["Super Bowl LXI", ["ABC", "ESPN", "CTV", "TSN"]], ["NHL: Toronto Maple Leafs at Montreal Canadiens", ["TSN"]], ["UFC 325: Volkanovski vs Lopes", ["ESPN"]], ["NFL: Buffalo Bills at Kansas City Chiefs", ["CBS"]], ["NBA: Los Angeles Lakers at Toronto Raptors", ["TSN"]]];
+  const events = () => { const a = []; for (let i = 0; i < 70; i++) { const t = titles[i % titles.length]; a.push({ id: "b" + i, title: t[0], nets: t[1], start: now + (i % 3 ? 3600000 : -1800000), state: i % 3 ? "pre" : "in" }); } return a; };
+  const evs = events();
+  let t0 = process.hrtime.bigint();
+  let total = 0;
+  evs.forEach((e) => { total += sbb.ev4Match(e).length; });
+  const cold = Number(process.hrtime.bigint() - t0) / 1e6;
+  let warm = Infinity;
+  for (let r = 0; r < 3; r++) {
+    const fresh = events().map((e, i) => Object.assign({}, e, { id: "w" + r + "_" + i }));
+    t0 = process.hrtime.bigint();
+    fresh.forEach((e) => { sbb.ev4Match(e); });
+    warm = Math.min(warm, Number(process.hrtime.bigint() - t0) / 1e6);
+  }
+  const pool = sbb.nf430GetPool();
+  console.log("Benchmark 8,500 channels x 70 events: cold (incl. one-time index build) " + cold.toFixed(1) + " ms, warm index " + warm.toFixed(1) + " ms; pool linear " + pool.linear.length + ", slots " + pool.slots.length + ", matches " + total);
+  assert(warm < 50, "pre-indexed matching of 70 events must be < 50 ms, got " + warm.toFixed(1));
+  console.log("PRE-INDEXED MATCHING BENCHMARK PASSED");
+}

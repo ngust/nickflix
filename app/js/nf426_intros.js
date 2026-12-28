@@ -7,6 +7,7 @@
    Registered into NFI_VARIANTS / NFI_META / INTRO_V, so Random rotation (launch + sting) and Settings > App & intro list all 21. */
 "use strict";
 (function () {
+  var N26_RS = 0.5;
   var W = 1920, H = 1080, CX = 960, CY = 520, LX = 397, LY = 329, LW = 1127, LH = 383, TAU = Math.PI * 2;
   function cl(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
   function sm(a, b, t) { var u = cl((t - a) / (b - a)); return u * u * (3 - 2 * u); }
@@ -130,8 +131,13 @@
 
   function theme(name, build) {
     INTRO_V[name] = function (root) {
-      var cv = niCanvas(root, W, H, "n26-cv"), g = cv.getContext("2d"), draw = build(root, g);
-      niLoop(root, function (t) { buildAssets(); draw(t); });
+      /* 4.33: draw at half resolution (960x540 backing store, scaled up by CSS to 1920x1080). A 1920x1080 canvas is
+         2.07 M pixels per frame; on the TV's canvas raster this was the main cost of these ten themes. All drawing stays
+         in 1920x1080 coordinates through a 0.5 context scale, so every theme looks the same (soft glows / gradients). */
+      var cv = niCanvas(root, Math.round(W * N26_RS), Math.round(H * N26_RS), "n26-cv"), g = cv.getContext("2d"), draw = build(root, g);
+      cv.setAttribute("data-rs", String(N26_RS));
+      if (N26_RS !== 1 && !g.setTransform) g.scale(N26_RS, N26_RS);   /* ancient engines: scale once */
+      niLoop(root, function (t) { buildAssets(); if (N26_RS !== 1 && g.setTransform) g.setTransform(N26_RS, 0, 0, N26_RS, 0, 0); draw(t); });
     };
     if (NFI_VARIANTS.indexOf(name) < 0) NFI_VARIANTS.push(name);
   }

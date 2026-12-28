@@ -50,9 +50,9 @@ try:
         ppv = ev("()=>CH.all.filter(function(c){var k=chanCat(c);return k&&k.ltype==='PPV & Events'}).map(function(c){return c.id})")
         chk("visible ids posted to the proxy for checking (no PPV slots, with account)", post.get("ids") and post.get("u") == "test" and not (set(post["ids"]) & set(ppv)), (len(post.get("ids", [])), n, len(ppv)))
         # loader + 4K cushion
-        ev('()=>{AVLOG.length=0;startPlayback("The Bikeriders 4K",["http://127.0.0.1:9942/movie/u/p/1.mkv"],true,0)}'); time.sleep(0.15)
+        ev('()=>{AVLOG.length=0;startPlayback("The Bikeriders 4K",["http://127.0.0.1:9942/movie/u/p/1.mkv"],true,0)}'); time.sleep(0.32)   # 4.33: AVPlay open is deferred 180 ms under the pre-show sting (was 90 ms)
         st0 = ev("()=>{var e=document.getElementById('nfspin');return e?[e.className,e.innerText]:null}")
-        chk("loader shows while the title opens", st0 and st0[0] != "off" and "opening stream" in st0[1], st0 and st0[1][:120])
+        chk("loader shows while the title opens", st0 and st0[0] != "off" and "opening stream" in st0[1].lower(), st0 and st0[1][:120])
         time.sleep(1.5)
         L = [x[1] for x in ev("()=>AVLOG")]
         chk("4K title gets a deeper AVPlay cushion", "buf PLAYER_BUFFER_FOR_PLAY 30" in L and "buf PLAYER_BUFFER_FOR_RESUME 40" in L, [x for x in L if x.startswith("buf")])

@@ -1,0 +1,211 @@
+/* NickFlix 4.33.0 v2 - startup ASCII overlay (#nfspin) CRT terminal with 6 rotating colour palettes.
+   Static styling only: zero CSS filter, zero backdrop-filter, zero box-shadow, zero animated shadows.
+   High-contrast colours for a 65" TV seen from the couch. */
+#nfspin{top:46%;padding:12px 24px 12px;min-width:0;font:400 22px/1.18 "NFMono","DejaVu Sans Mono",monospace;color:#d8ffe4;
+  background:rgba(2,9,6,.95);border:2px solid #3fd6b0;border-radius:10px;box-shadow:none;letter-spacing:0}
+/* Theme 0: Cyber Matrix Green (default) */
+#nfspin .fr{color:#3fd6b0}
+#nfspin .hd{color:#ff5f87;font-weight:700}
+#nfspin .rb{color:#ffd75f;font-weight:700}
+#nfspin .lg{color:#5fffb0;font-weight:700}
+#nfspin .lg2{color:#b8ffe0;font-weight:700}
+#nfspin .lg3{color:#ffffff;font-weight:700}
+#nfspin .lgd{color:#2c7d5c}
+#nfspin .ti{color:#ffffff;font-weight:700}
+#nfspin .yr{color:#ffd75f}
+#nfspin .ty{color:#04120b;background:#5fffd7;font-weight:700}
+#nfspin .epi{color:#c8f7ff}
+#nfspin .dim{color:#6fae86}
+#nfspin .lb{color:#8fd3a6}
+#nfspin .v{color:#eafff0}
+#nfspin .st{color:#5fd7ff;font-weight:700}
+#nfspin .nd{font-weight:700;color:#ffffff}
+#nfspin .nd.rd{color:#5dffb0}
+#nfspin .nd.ib{color:#ffd27a}
+#nfspin .nd.lc{color:#8fd3ff}
+#nfspin .nd.lv{color:#ff8fb0}
+#nfspin .nd.qn{color:#5fd7ff}
+#nfspin .nd.tv{color:#ffffff}
+#nfspin .pk{color:#5fffd7}
+#nfspin .pw{color:#ff875f}
+#nfspin .rd{color:#5dffb0}
+#nfspin .ib{color:#ffd27a}
+#nfspin .lc{color:#8fd3ff}
+#nfspin .lv{color:#ff8fb0}
+#nfspin .b{font-weight:700}
+#nfspin .eta{color:#ffd75f}
+#nfspin .brk{color:#8fd3a6}
+#nfspin .bar{color:#5fffd7}
+#nfspin .bhi{color:#ffffff;font-weight:700}
+#nfspin .blo{color:#235741}
+#nfspin .bok{color:#7dffb0;font-weight:700}
+#nfspin .pc{color:#ffd75f;font-weight:700}
+#nfspin .ok{color:#7dffb0}
+#nfspin .cur{color:#ffd75f;font-weight:700}
+#nfspin .sp{color:#5fd7ff}
+#nfspin .stx{color:#c8f7d4}
+#nfspin .hx{color:#3f9a5c}
+#nfspin .eq{color:#5fd7ff}
+#nfspin .vtag{color:#ffd75f;font-weight:700}
+#nfspin .vw{color:#ffffff;font-weight:700}
+#nfspin .vhi{color:#c8ffea;font-weight:700}
+#nfspin .vmd{color:#5fffd7}
+#nfspin .vlo{color:#29946b}
+#nfspin .vgr{color:#1f523b}
+#nfspin .vpk{color:#ffd75f;font-weight:700}
+
+/* Theme 1: Synthwave Magenta / Cyan */
+#nfspin.th-synth{color:#f6e4ff;background:rgba(12,4,20,.95);border-color:#ff4fd8}
+#nfspin.th-synth .fr{color:#ff4fd8}
+#nfspin.th-synth .hd{color:#00f0ff}
+#nfspin.th-synth .rb{color:#ffe66d}
+#nfspin.th-synth .lg{color:#ff66e0}
+#nfspin.th-synth .lg2{color:#7af7ff}
+#nfspin.th-synth .lg3{color:#ffffff}
+#nfspin.th-synth .lgd{color:#7a2e78}
+#nfspin.th-synth .ty{color:#14031c;background:#00f0ff}
+#nfspin.th-synth .epi{color:#9ff7ff}
+#nfspin.th-synth .dim{color:#a87ab8}
+#nfspin.th-synth .lb{color:#d89ef0}
+#nfspin.th-synth .v{color:#fff0ff}
+#nfspin.th-synth .st{color:#00f0ff}
+#nfspin.th-synth .pk{color:#00f0ff}
+#nfspin.th-synth .brk{color:#d89ef0}
+#nfspin.th-synth .bar{color:#00f0ff}
+#nfspin.th-synth .blo{color:#4d2063}
+#nfspin.th-synth .bok{color:#5dffb0}
+#nfspin.th-synth .pc{color:#ffe66d}
+#nfspin.th-synth .stx{color:#f0cfff}
+#nfspin.th-synth .vtag{color:#ffe66d}
+#nfspin.th-synth .vhi{color:#8ff8ff}
+#nfspin.th-synth .vmd{color:#ff66e0}
+#nfspin.th-synth .vlo{color:#9b3ab5}
+#nfspin.th-synth .vgr{color:#4f1e63}
+#nfspin.th-synth .vpk{color:#ffe66d}
+
+/* Theme 2: Retro Amber CRT */
+#nfspin.th-amber{color:#ffe8b8;background:rgba(15,9,2,.95);border-color:#ffb020}
+#nfspin.th-amber .fr{color:#e69818}
+#nfspin.th-amber .hd{color:#fff0a0}
+#nfspin.th-amber .rb{color:#ff6e30}
+#nfspin.th-amber .lg{color:#ffb830}
+#nfspin.th-amber .lg2{color:#ffe388}
+#nfspin.th-amber .lg3{color:#ffffff}
+#nfspin.th-amber .lgd{color:#784a0c}
+#nfspin.th-amber .ty{color:#1a0e00;background:#ffb830}
+#nfspin.th-amber .epi{color:#ffd98a}
+#nfspin.th-amber .dim{color:#a87b38}
+#nfspin.th-amber .lb{color:#d6a24c}
+#nfspin.th-amber .v{color:#fff2d6}
+#nfspin.th-amber .st{color:#ffe066}
+#nfspin.th-amber .pk{color:#ffb830}
+#nfspin.th-amber .brk{color:#d6a24c}
+#nfspin.th-amber .bar{color:#ffb830}
+#nfspin.th-amber .blo{color:#5e3908}
+#nfspin.th-amber .bok{color:#ffe066}
+#nfspin.th-amber .pc{color:#fff0a0}
+#nfspin.th-amber .stx{color:#ffe3a8}
+#nfspin.th-amber .vtag{color:#ff7838}
+#nfspin.th-amber .vhi{color:#ffea9c}
+#nfspin.th-amber .vmd{color:#ffb020}
+#nfspin.th-amber .vlo{color:#9e5f0e}
+#nfspin.th-amber .vgr{color:#543206}
+#nfspin.th-amber .vpk{color:#ff6e30}
+
+/* Theme 3: Blade Runner Blue / Gold */
+#nfspin.th-blade{color:#dff2ff;background:rgba(3,10,20,.95);border-color:#38b6ff}
+#nfspin.th-blade .fr{color:#38b6ff}
+#nfspin.th-blade .hd{color:#ffcc44}
+#nfspin.th-blade .rb{color:#ff8c32}
+#nfspin.th-blade .lg{color:#52c8ff}
+#nfspin.th-blade .lg2{color:#ffe082}
+#nfspin.th-blade .lg3{color:#ffffff}
+#nfspin.th-blade .lgd{color:#1f5880}
+#nfspin.th-blade .ty{color:#041220;background:#ffcc44}
+#nfspin.th-blade .epi{color:#b8e6ff}
+#nfspin.th-blade .dim{color:#6a98b8}
+#nfspin.th-blade .lb{color:#8ec4e6}
+#nfspin.th-blade .v{color:#eef8ff}
+#nfspin.th-blade .st{color:#ffcc44}
+#nfspin.th-blade .pk{color:#52c8ff}
+#nfspin.th-blade .brk{color:#8ec4e6}
+#nfspin.th-blade .bar{color:#52c8ff}
+#nfspin.th-blade .blo{color:#184566}
+#nfspin.th-blade .bok{color:#ffcc44}
+#nfspin.th-blade .pc{color:#ffcc44}
+#nfspin.th-blade .stx{color:#ccecff}
+#nfspin.th-blade .vtag{color:#ffcc44}
+#nfspin.th-blade .vhi{color:#b8ecff}
+#nfspin.th-blade .vmd{color:#38b6ff}
+#nfspin.th-blade .vlo{color:#1c6ca3}
+#nfspin.th-blade .vgr{color:#113b5c}
+#nfspin.th-blade .vpk{color:#ffcc44}
+
+/* Theme 4: Reactor Crimson / Orange */
+#nfspin.th-crimson{color:#ffe4e0;background:rgba(18,4,5,.95);border-color:#ff4558}
+#nfspin.th-crimson .fr{color:#ff4558}
+#nfspin.th-crimson .hd{color:#ffb347}
+#nfspin.th-crimson .rb{color:#ffe066}
+#nfspin.th-crimson .lg{color:#ff5a6b}
+#nfspin.th-crimson .lg2{color:#ffb866}
+#nfspin.th-crimson .lg3{color:#ffffff}
+#nfspin.th-crimson .lgd{color:#7a1f2a}
+#nfspin.th-crimson .ty{color:#1f0306;background:#ff9447}
+#nfspin.th-crimson .epi{color:#ffd0b0}
+#nfspin.th-crimson .dim{color:#b57378}
+#nfspin.th-crimson .lb{color:#e0969c}
+#nfspin.th-crimson .v{color:#fff0ee}
+#nfspin.th-crimson .st{color:#ffb347}
+#nfspin.th-crimson .pk{color:#ff9447}
+#nfspin.th-crimson .brk{color:#e0969c}
+#nfspin.th-crimson .bar{color:#ff6b57}
+#nfspin.th-crimson .blo{color:#5e1820}
+#nfspin.th-crimson .bok{color:#ffd75f}
+#nfspin.th-crimson .pc{color:#ffe066}
+#nfspin.th-crimson .stx{color:#ffd8d0}
+#nfspin.th-crimson .vtag{color:#ffe066}
+#nfspin.th-crimson .vhi{color:#ffc299}
+#nfspin.th-crimson .vmd{color:#ff5a6b}
+#nfspin.th-crimson .vlo{color:#9e2433}
+#nfspin.th-crimson .vgr{color:#54121b}
+#nfspin.th-crimson .vpk{color:#ffe066}
+
+/* Theme 5: Plasma Violet / Mint */
+#nfspin.th-plasma{color:#ebe6ff;background:rgba(9,5,20,.95);border-color:#a56eff}
+#nfspin.th-plasma .fr{color:#a56eff}
+#nfspin.th-plasma .hd{color:#4dffb8}
+#nfspin.th-plasma .rb{color:#ff7ad9}
+#nfspin.th-plasma .lg{color:#b788ff}
+#nfspin.th-plasma .lg2{color:#70ffd0}
+#nfspin.th-plasma .lg3{color:#ffffff}
+#nfspin.th-plasma .lgd{color:#4c2e82}
+#nfspin.th-plasma .ty{color:#0d0520;background:#4dffb8}
+#nfspin.th-plasma .epi{color:#b8ffea}
+#nfspin.th-plasma .dim{color:#8e7ab8}
+#nfspin.th-plasma .lb{color:#b49ee0}
+#nfspin.th-plasma .v{color:#f3eeff}
+#nfspin.th-plasma .st{color:#4dffb8}
+#nfspin.th-plasma .pk{color:#4dffb8}
+#nfspin.th-plasma .brk{color:#b49ee0}
+#nfspin.th-plasma .bar{color:#4dffb8}
+#nfspin.th-plasma .blo{color:#3a206b}
+#nfspin.th-plasma .bok{color:#7dffcb}
+#nfspin.th-plasma .pc{color:#ff9ee6}
+#nfspin.th-plasma .stx{color:#e0d6ff}
+#nfspin.th-plasma .vtag{color:#4dffb8}
+#nfspin.th-plasma .vhi{color:#9effde}
+#nfspin.th-plasma .vmd{color:#b788ff}
+#nfspin.th-plasma .vlo{color:#6a3fc2}
+#nfspin.th-plasma .vgr{color:#351c66}
+#nfspin.th-plasma .vpk{color:#ff7ad9}
+
+/* 4.33.0 - intro performance on Tizen.
+   CSS filters (drop-shadow / blur / sepia) on animated logo layers make the TV re-raster the filtered layer while it animates.
+   Matrix and Synthwave already have a glow layer behind the logo (.mx-glow / .ne-glow), so the drop-shadows are dropped;
+   the Synthwave reflection keeps its soft look from opacity alone; the Film logo tint is dropped. */
+#intro, #mini { contain: layout style paint; }
+#intro .ni-cv { will-change: opacity; }
+#intro .mx-logo, #intro .sw-logo { filter: none; }
+#intro .sw-refl { filter: none; }
+#intro .fl-logo { filter: none; }
+body.nfspin-on #osd-title,body.nfspin-on #osd-epg{visibility:hidden}

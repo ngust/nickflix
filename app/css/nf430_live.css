@@ -83,3 +83,7 @@
 .nf430-fbadge.ev{background:rgba(192,132,252,.24);color:#e2c3ff}
 .nf430-fbadge.warn{background:rgba(251,146,60,.24);color:#ffc79a}
 .nf430-fbadge.bad{background:rgba(229,9,20,.35);color:#ff9aa0}
+
+/* 4.33: cheap painting on Tizen - isolate card/row layout, no animated focus */
+#lg .nf430-card,#lg .nf430-grid-row,#lg .nf430-grid,#lg .nf430-tab{contain:layout style paint}
+#lg .nf430-card,#lg .nf430-tab,#lg .nf430-jump{transition:none}

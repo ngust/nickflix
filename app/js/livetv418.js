@@ -53,11 +53,14 @@ function lgDrawGroups() {
   box.appendChild(ce("div", "lg-h", "Live TV"));
   if (!LG.groups.length) { box.appendChild(ce("div", "lg-empty", CH.all ? "Nothing to show" : "Loading channels\u2026")); return; }
   LG.gtop = lgWindow(LG.groups.length, LG.gi, LG_GROWS, LG.gtop);
+  LG.gEls = {};
   for (var i = LG.gtop; i < Math.min(LG.groups.length, LG.gtop + LG_GROWS); i++) {
     var g = LG.groups[i], r = ce("div", "lg-grow" + (i === LG.gi ? " sel" : "") + (i === LG.gi && LG.col === "g" && V.zone === "lg" ? " f" : ""));
     r.appendChild(ce("span", "lg-gn", g.n)); r.appendChild(ce("span", "lg-gs", g.sub || ""));
     box.appendChild(r);
+    LG.gEls[i] = r;
   }
+  LG.gDomTop = LG.gtop; LG.gDomCol = LG.col; LG.gDomZone = V.zone;
   if (LG.gtop > 0) box.appendChild(ce("div", "lg-more up", "\u25B2"));
   if (LG.gtop + LG_GROWS < LG.groups.length) box.appendChild(ce("div", "lg-more dn", "\u25BC"));
 }
@@ -133,13 +136,16 @@ function lgDrawChans() {
   if (!LG.rows.length) { box.appendChild(ce("div", "lg-empty", g && (g.id === "fav") ? "No saved channels yet" : g && g.id === "recent" ? "Nothing watched yet" : "No channels in this category")); return; }
   var n = LG.rows.length; LG.top = lgWindow(n, LG.ci, LG_ROWS, LG.top);
   var need = [];
+  LG.rEls = {};
   for (var i = LG.top; i < Math.min(n, LG.top + LG_ROWS); i++) {
     var r = LG.rows[i], foc = i === LG.ci && V.zone === "lg" && LG.col === "c";
     var rowEl = lgRowEl(r, foc, false); if (i === LG.ci) rowEl.classList.add("sel"); box.appendChild(rowEl);
+    LG.rEls[i] = rowEl;
     if (r.it && !r.ev && !lvCachedEpg(r.it.id)) need.push(r.it);
   }
   if (LG.top > 0) box.appendChild(ce("div", "lg-more up", "\u25B2"));
   if (LG.top + LG_ROWS < n) box.appendChild(ce("div", "lg-more dn", "\u25BC"));
+  LG.rDomTop = LG.top; LG.rDomRows = LG.rows; LG.rDomCol = LG.col; LG.rDomZone = V.zone; LG.rDomGid = LG.gid;
   clearTimeout(LG.rowEpT);
   if (need.length) LG.rowEpT = setTimeout(function () {
     var my = LG.seq, left = need.length;
@@ -196,18 +202,74 @@ function lgShow() {
 function lgHide() { if (LG.el) LG.el.classList.add("hidden"); document.body.classList.remove("lg-on"); var rows = $("rows"); if (rows) rows.style.display = ""; clearTimeout(LG.epT); clearTimeout(LG.rowEpT); }
 function lgFocus() { V.zone = "lg"; LG.col = LG.col === "c" && LG.rows.length ? "c" : "g"; lgDraw(); }
 function lgToNav() { V.zone = "nav"; applyFocus(); lgDraw(); }
+
+/* ---------- 4.33 instant D-pad: move the highlight by toggling classes; heavy preview / category loads are debounced ---------- */
+function lgClsHas(el, c) { return (" " + String(el.className || "") + " ").indexOf(" " + c + " ") >= 0; }
+function lgClsSet(el, c, on) {
+  if (!el) return;
+  var has = lgClsHas(el, c);
+  if (on && !has) el.className = String(el.className || "") + " " + c;
+  else if (!on && has) el.className = (" " + String(el.className || "") + " ").replace(" " + c + " ", " ").replace(/^\s+|\s+$/g, "");
+}
+function lgFocusRowFast(prev) {
+  try {
+    if (LG.gid === "up420" || !LG.rEls || LG.rDomRows !== LG.rows || LG.col !== "c" || LG.rDomCol !== "c") return false;
+    if (LG.rDomZone !== V.zone || LG.rDomGid !== LG.gid) return false;
+    var top = lgWindow(LG.rows.length, LG.ci, LG_ROWS, LG.top);
+    if (top !== LG.rDomTop) return false;
+    var newEl = LG.rEls[LG.ci];
+    if (!newEl) return false;
+    var oldEl = LG.rEls[prev];
+    if (oldEl && oldEl !== newEl) { lgClsSet(oldEl, "f", false); lgClsSet(oldEl, "sel", false); }
+    lgClsSet(newEl, "sel", true);
+    lgClsSet(newEl, "f", V.zone === "lg");
+    LG.top = top;
+    lgPreviewSoon();
+    return true;
+  } catch (e) { return false; }
+}
+function lgPreviewSoon() {
+  clearTimeout(LG.pvT);
+  LG.pvT = setTimeout(function () { try { if (lgShown()) lgPreview(); } catch (e) {} }, 130);
+}
+/* Category rail: highlight moves immediately; the category content loads once scrolling pauses (~120 ms) */
+function lgMoveGroupSoon(ni) {
+  var prev = LG.gi;
+  LG.gi = ni;
+  var top = lgWindow(LG.groups.length, LG.gi, LG_GROWS, LG.gtop || 0);
+  var fast = false;
+  try {
+    if (LG.gEls && top === LG.gDomTop && LG.gEls[ni] && LG.gDomCol === "g") {
+      var a = LG.gEls[prev], b = LG.gEls[ni];
+      if (a && a !== b) { lgClsSet(a, "f", false); lgClsSet(a, "sel", false); }
+      lgClsSet(b, "sel", true);
+      lgClsSet(b, "f", LG.col === "g" && V.zone === "lg");
+      fast = true;
+    }
+  } catch (e) { fast = false; }
+  if (!fast) lgDrawGroups();
+  clearTimeout(LG.gsT);
+  LG.gsPending = 1;
+  LG.gsT = setTimeout(function () { LG.gsPending = 0; try { if (lgShown()) lgSelectGroup(LG.gi, true); } catch (e) {} }, 120);
+}
+function lgFlushGroupSoon() {
+  if (!LG.gsPending) return;
+  clearTimeout(LG.gsT); LG.gsPending = 0;
+  try { lgSelectGroup(LG.gi, true); } catch (e) {}
+}
+
 function lgKey(k) {
   LG.moved = 1;
   if (LG.col === "g") {
-    if (k === "up") { if (LG.gi > 0) lgSelectGroup(LG.gi - 1); else lgToNav(); }
-    else if (k === "down") { if (LG.gi < LG.groups.length - 1) lgSelectGroup(LG.gi + 1); }
-    else if (k === "right" || k === "enter") { if (LG.rows.length && !LG.loading) { LG.col = "c"; lgDrawGroups(); lgDrawChans(); lgHint(); } }
+    if (k === "up") { if (LG.gi > 0) lgMoveGroupSoon(LG.gi - 1); else { lgFlushGroupSoon(); lgToNav(); } }
+    else if (k === "down") { if (LG.gi < LG.groups.length - 1) lgMoveGroupSoon(LG.gi + 1); }
+    else if (k === "right" || k === "enter") { lgFlushGroupSoon(); if (LG.rows.length && !LG.loading) { LG.col = "c"; lgDrawGroups(); lgDrawChans(); lgHint(); } }
     else if (k === "back" || k === "left") lgToNav();
     if (LG.col === "g") lgHint();
     return;
   }
-  if (k === "up") { var u = lgNextFocus(LG.rows, LG.ci, -1); if (u >= 0) { LG.ci = u; lgDrawChans(); lgPreview(); } else if (LG.rows[0] && LG.rows[0].hdr) { LG.top = 0; lgDrawChans(); } }
-  else if (k === "down") { var dn = lgNextFocus(LG.rows, LG.ci, 1); if (dn >= 0) { LG.ci = dn; lgDrawChans(); lgPreview(); } }
+  if (k === "up") { var u = lgNextFocus(LG.rows, LG.ci, -1); if (u >= 0) { var pu = LG.ci; LG.ci = u; if (!lgFocusRowFast(pu)) { lgDrawChans(); lgPreviewSoon(); } } else if (LG.rows[0] && LG.rows[0].hdr) { LG.top = 0; lgDrawChans(); } }
+  else if (k === "down") { var dn = lgNextFocus(LG.rows, LG.ci, 1); if (dn >= 0) { var pd = LG.ci; LG.ci = dn; if (!lgFocusRowFast(pd)) { lgDrawChans(); lgPreviewSoon(); } } }
   else if (k === "left" || k === "back") { LG.col = "g"; lgDrawGroups(); lgDrawChans(); lgHint(); }
   else if (k === "enter") {
     var r = LG.rows[LG.ci]; if (!r) return;
