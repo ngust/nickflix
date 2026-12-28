@@ -79,3 +79,6 @@
 #nf-scrub.sc-pz:not(.sc-on) .n430-bp-grid b{font:700 19px/1.2 sans-serif;color:#fff}
 #nf-scrub.sc-pz:not(.sc-on) .n430-bp-note{font:500 19px/1.4 sans-serif;color:#c8c8d4}
 #nf-scrub.sc-pz:not(.sc-on) .n430-bp-foot{margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12);font:600 16px/1 sans-serif;color:#ffd76a}
+
+/* 4.32.0: hide the pause source pill while the Buffer screen (#nfbuf) is open so they never overlap */
+body.n4bv .n430-src-badge{display:none!important}

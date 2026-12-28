@@ -167,3 +167,156 @@ assert.strictEqual(upRows[0], "World Juniors: Canada vs Latvia", "biggest event 
 
 console.log("importance", { impCan, impSvk, sb: sb.nf430Importance(superBowl), ufc: sb.nf430Importance(ufc), minor: sb.nf430Importance(minor), regular: sb.nf430Importance(regular) });
 console.log("ALL LIVE MATCHER AND IMPORTANCE TESTS PASSED");
+
+/* ---------- 4.31.1 Feed reliability, dead-channel cache invalidation & auto-failover ---------- */
+{
+  const extraCh = [
+    { id: 101, c: 5, n: "CA: TSN 1 RAW 4K HEVC", up: "CA: TSN 1 RAW 4K HEVC" },
+    { id: 102, c: 5, n: "CA: TSN 1 HD", up: "CA: TSN 1 HD", e: 1 },
+    { id: 103, c: 5, n: "CA: TSN 1 VIP BACKUP SD", up: "CA: TSN 1 VIP BACKUP SD" },
+    { id: 104, c: 1, n: "UK: TSN 1 HD", up: "UK: TSN 1 HD" },
+    { id: 105, c: 5, n: "CA: TSN 2 NO EVENT OFFLINE", up: "CA: TSN 2 NO EVENT OFFLINE" },
+    { id: 106, c: 5, n: "CA: TSN 2 FHD", up: "CA: TSN 2 FHD", e: 1 }
+  ];
+  const deadMap = {};
+  const playedLog = [];
+  const toastLog = [];
+  const sb2 = Object.assign({}, sb, {
+    NF422: { dead: deadMap, deadN: 0, deadT: 1000 },
+    CH: { all: extraCh },
+    P: { open: false, vod: false, dead: false, game: null, list: null, idx: 0, item: null },
+    playItem: (it, list, i) => {
+      playedLog.push({ id: it.id, t: it.t, i, len: list.length });
+      sb2.P.open = true; sb2.P.vod = false; sb2.P.dead = false;
+      sb2.P.item = it; sb2.P.list = list; sb2.P.idx = i;
+    },
+    toastSafe: (m) => toastLog.push(m),
+    osd: () => {},
+    pbTrouble: () => { sb2.P.dead = true; }
+  });
+  vm.createContext(sb2);
+  vm.runInContext(SRC, sb2, { filename: "nf430_live.js" });
+
+  const ev = { id: "wj_test", title: "World Juniors: Canada vs Latvia", nets: ["TSN"], start: Date.now() + 3600000, state: "pre" };
+  const ranked = sb2.ev4Match(ev);
+  const rNames = ranked.map((x) => x.ch.n);
+  console.log("Reliability ranking:", rNames.join(" | "));
+  assert.strictEqual(ranked[0].ch.id, 106, "Clean CA TSN 2 FHD must rank #1 over HD/RAW/4K/VIP/UK, got " + rNames[0]);
+  assert.strictEqual(ranked[1].ch.id, 102, "Clean CA TSN 1 HD must rank #2 over RAW/4K/VIP/UK, got " + rNames[1]);
+  assert(!rNames.some((n) => /OFFLINE|NO EVENT/.test(n)), "Offline placeholder channels must be excluded");
+  assert(rNames.indexOf("CA: TSN 1 HD") < rNames.indexOf("CA: TSN 1 RAW 4K HEVC"), "Clean HD beats RAW 4K HEVC");
+  assert(rNames.indexOf("CA: TSN 2 FHD") < rNames.indexOf("CA: TSN 1 VIP BACKUP SD"), "Clean FHD beats VIP BACKUP SD");
+  assert(ranked.every((x) => x.ch.t === "live"), "Every matched channel normalized to t='live'");
+
+  // Live dead-channel cache invalidation when NF422.dead updates asynchronously
+  deadMap[106] = 1;
+  sb2.NF422.deadN = 1;
+  sb2.NF422.deadT = 2000;
+  const afterDead = sb2.ev4Match(ev);
+  assert(!afterDead.some((x) => x.ch.id === 106), "Dead channel must be evicted immediately when NF422.deadT updates");
+  assert.strictEqual(afterDead[0].ch.id, 102, "Next clean CA HD feed (TSN 1 HD) becomes #1");
+
+  // Auto-failover on live event playback failure
+  const items = afterDead.map((x) => x.ch);
+  sb2.P.game = ev;
+  sb2.playItem(items[0], items, 0);
+  sb2.pbTrouble("error", "PLAYER_ERROR");
+  assert.strictEqual(playedLog.length, 2, "Auto-failover should immediately switch to next feed");
+  assert.notStrictEqual(playedLog[1].id, items[0].id, "Switched to a different feed");
+  assert(toastLog.some((t) => /switching to/i.test(t)), "Toast notifies user of automatic feed switch");
+  console.log("RELIABILITY, DEAD-CHANNEL CACHE & AUTO-FAILOVER TESTS PASSED");
+}
+
+/* ---------- 4.31.1 EPG-based feed vetting (No Program / Off Air / empty PPV slots removed) ---------- */
+{
+  const now = Date.now();
+  const chans = [
+    { id: 201, c: 5, n: "CA: TSN 1 HD", up: "CA: TSN 1 HD", e: 1 },
+    { id: 202, c: 5, n: "CA: TSN 2 HD", up: "CA: TSN 2 HD", e: 1 },
+    { id: 203, c: 5, n: "CA: TSN 3 HD", up: "CA: TSN 3 HD", e: 1 },
+    { id: 204, c: 5, n: "CA: TSN 4 HD", up: "CA: TSN 4 HD", e: 1 },
+    { id: 205, c: 5, n: "CA: TSN 5 HD", up: "CA: TSN 5 HD", e: 1 },
+    { id: 206, c: 2, n: "CA (TSN+ 050)", up: "CA (TSN+ 050)", e: 1 },
+    { id: 207, c: 2, n: "CA (TSN+ 051)", up: "CA (TSN+ 051)", e: 1 },
+    { id: 208, c: 2, n: "CA (TSN+ 052) | World Juniors: Canada vs Latvia", up: "CA (TSN+ 052) | WORLD JUNIORS: CANADA VS LATVIA", e: 1 },
+    { id: 209, c: 5, n: "CA: RDS HD", up: "CA: RDS HD", e: 1 },
+    { id: 210, c: 5, n: "CA: TSN 1 NO PROGRAM", up: "CA: TSN 1 NO PROGRAM", e: 1 }
+  ];
+  const sb3 = Object.assign({}, sb, { CH: { all: chans }, EV4: { items: [], run: false, t: now, epg: {} } });
+  vm.createContext(sb3);
+  vm.runInContext(SRC, sb3, { filename: "nf430_live.js" });
+  const slot = (title) => [{ t: title, s: now - 1800000, e: now + 1800000 }];
+  sb3.nf430EpgStore(201, slot("No Program"));
+  sb3.nf430EpgStore(202, slot("No Information"));
+  sb3.nf430EpgStore(203, slot("Off Air"));
+  sb3.nf430EpgStore(204, slot("World Juniors: Canada vs Latvia"));
+  sb3.nf430EpgStore(205, slot("SportsCentre"));
+  sb3.nf430EpgStore(206, slot("No Event"));
+  sb3.nf430EpgStore(207, slot("World Juniors: Canada vs Latvia"));
+  sb3.nf430EpgStore(208, [{ t: "No Program", s: now - 600000, e: now + 600000 }]);
+  sb3.nf430EpgStore(209, slot(""));
+
+  const ev = { id: "wj_live", title: "World Juniors: Canada vs Latvia", nets: ["TSN", "RDS"], start: now - 3600000, state: "in", dur: 3 * 3600000 };
+  const m = sb3.ev4Match(ev);
+  const got = m.map((x) => x.ch.n);
+  console.log("Vetted live World Juniors feeds:", m.map((x) => x.ch.n + " (" + x.s.toFixed(1) + ")").join(" | "));
+  [201, 202, 203, 210].forEach((id) => assert(!m.some((x) => x.ch.id === id), "EPG/name 'No Program'-type feed " + id + " must be removed: " + got.join(" | ")));
+  assert(!m.some((x) => x.ch.id === 206), "Empty TSN+ slot (EPG 'No Event') must be removed");
+  assert(m.some((x) => x.ch.id === 207), "TSN+ slot whose EPG shows the live game must be kept");
+  assert(!m.some((x) => x.ch.id === 208), "Slot whose guide says No Program is removed even if its name mentions the game");
+  assert.strictEqual(m[0].ch.id, 204, "Linear channel whose live EPG matches the event ranks #1, got " + got[0]);
+  assert(m[0].epgOk, "Confirmed feed carries epgOk for the picker badge");
+
+  // Only empty feeds exist -> nothing offered (no last-resort fallback)
+  const sb4 = Object.assign({}, sb, { CH: { all: [chans[0], chans[1], chans[5], chans[9]] }, EV4: { items: [], run: false, t: now, epg: {} } });
+  vm.createContext(sb4);
+  vm.runInContext(SRC, sb4, { filename: "nf430_live.js" });
+  sb4.nf430EpgStore(201, slot("No Program"));
+  sb4.nf430EpgStore(202, slot("Currently Offline"));
+  sb4.nf430EpgStore(206, slot(""));
+  const only = sb4.ev4Match(ev);
+  assert.strictEqual(only.length, 0, "When every candidate is vetted empty, no feed is offered, got " + only.map((x) => x.ch.n).join(" | "));
+
+  // Direct event channels (e.chs) are vetted too
+  const evD = Object.assign({}, ev, { id: "wj_direct", chs: [chans[0], chans[4]] });
+  const md = sb3.ev4Match(evD).map((x) => x.ch.id);
+  assert(!md.includes(201), "Direct event channel with EPG 'No Program' removed");
+
+  // Picker shows the current program snippet
+  assert.strictEqual(sb3.nf430EpgRealTitle(chans[3]), "World Juniors: Canada vs Latvia");
+  assert.strictEqual(sb3.nf430EpgRealTitle(chans[0]), "", "No snippet for 'No Program'");
+  console.log("EPG FEED VETTING TESTS PASSED");
+}
+
+/* ---------- Super Bowl listed ABC, ESPN, CTV(, TSN) prefers ABC/ESPN/CTV over TSN ---------- */
+{
+  const chans = [
+    { id: 301, c: 5, n: "TSN 1 HD", up: "TSN 1 HD", e: 1 },
+    { id: 302, c: 5, n: "TSN 2 HD", up: "TSN 2 HD", e: 1 },
+    { id: 303, c: 6, n: "US| ABC East FHD", up: "US| ABC EAST FHD", e: 1 },
+    { id: 304, c: 6, n: "US| ESPN HD", up: "US| ESPN HD", e: 1 },
+    { id: 305, c: 5, n: "CTV HD", up: "CTV HD", e: 1 }
+  ];
+  const catsSB = { 5: { title: "CA Sports", code: "CA" }, 6: { title: "US Networks", code: "US" } };
+  const sb5 = Object.assign({}, sb, { CH: { all: chans }, chanCat: (ch) => catsSB[ch.c] || cats[ch.c] || null });
+  vm.createContext(sb5);
+  vm.runInContext(SRC, sb5, { filename: "nf430_live.js" });
+  sb5.nf430FeedUse(FEED, "remote");
+  const sbe = sb5.nf430AllEvents(Date.UTC(2026, 11, 28, 19, 0, 0)).find((e) => /Super Bowl LXI/.test(e.title));
+  const r = sb5.ev4Match(sbe).map((x) => x.ch.n);
+  console.log("Super Bowl feeds:", r.join(" | "));
+  assert.strictEqual(r[0], "US| ABC East FHD", "Super Bowl primary feed is ABC, got " + r[0]);
+  assert(r.indexOf("US| ESPN HD") < r.indexOf("TSN 1 HD") && r.indexOf("CTV HD") < r.indexOf("TSN 1 HD"), "ESPN and CTV rank above TSN");
+
+  const sb6 = Object.assign({}, sb5, { CH: { all: chans.filter((c) => /TSN/.test(c.n)) } });
+  vm.createContext(sb6);
+  vm.runInContext(SRC, sb6, { filename: "nf430_live.js" });
+  const noTsn = { id: "sb2", title: "Super Bowl LXI", lg: "NFL", nets: ["ABC", "ESPN", "CTV"], start: Date.now() + 86400000, state: "pre" };
+  assert(sb6.ev4Match(noTsn).some((x) => /TSN/.test(x.ch.n)), "Falls back to TSN when no listed broadcaster exists");
+  const sb7 = Object.assign({}, sb5, { CH: { all: chans } });
+  vm.createContext(sb7);
+  vm.runInContext(SRC, sb7, { filename: "nf430_live.js" });
+  const r7 = sb7.ev4Match(Object.assign({}, noTsn, { id: "sb3" })).map((x) => x.ch.n);
+  assert(!r7.some((x) => /TSN/.test(x)), "TSN not offered when unlisted and ABC/ESPN/CTV exist: " + r7.join(" | "));
+  console.log("SUPER BOWL BROADCASTER ORDER TESTS PASSED");
+}

@@ -278,13 +278,32 @@ test("D-pad navigation across Left Rail (g) <-> Filter Bar (f) <-> Event List (c
   assert.strictEqual(sb.LG.col, "f");
   assert.strictEqual(sb.NF430.tab, "major");
 
-  // f -> RIGHT cycles tabs to live -> upcoming -> sports -> specials
+  // f -> RIGHT cycles tabs live -> tonight -> upcoming -> sports -> specials (live-updating immediately)
   sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "live");
+  sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "tonight");
   sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "upcoming");
   sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "sports");
   sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "specials");
   sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "specials", "Right stops on the last tab");
-  assert.strictEqual(sb.NF430_TABS.map(t => t.short).join(" | "), "Top Events | Live Now | Upcoming | Sports | Specials");
+  assert.strictEqual(sb.NF430_TABS.map(t => t.short).join(" | "), "Top Events | Live Now | Tonight | Upcoming | Sports | Specials");
+
+  // 2-column grid D-pad navigation: DOWN enters card 0 (left), RIGHT -> card 1 (right), LEFT -> card 0, LEFT -> rail g
+  sb.nf430SelectTab(0);
+  sb.LG.col = "f";
+  sb.lgKey("down");
+  assert.strictEqual(sb.LG.col, "c");
+  const c0 = sb.LG.ci;
+  sb.lgKey("right");
+  const c1 = sb.LG.ci;
+  assert.strictEqual(c1, c0 + 1, "RIGHT moves from left card to right card in 2-col grid");
+  sb.lgKey("down");
+  assert(sb.LG.ci > c1, "DOWN moves to next row in 2-col grid");
+  sb.lgKey("up");
+  assert.strictEqual(sb.LG.ci, c1, "UP returns to right card in previous row");
+  sb.lgKey("left");
+  assert.strictEqual(sb.LG.ci, c0, "LEFT from right card returns to left card");
+  sb.lgKey("left");
+  assert.strictEqual(sb.LG.col, "g", "LEFT from leftmost card returns to category rail");
 
   // Switch back to up420, test f -> LEFT from tab 0 returns to g, f -> UP returns to top nav
   sb.LG.gid = "up420"; sb.LG.col = "f"; sb.nf430SelectTab(0);

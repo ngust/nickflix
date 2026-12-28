@@ -324,7 +324,7 @@ function n4BufModel() {
   if (!ok) return null;
   return { title: String(P.title || "").replace(/\s+/g, " "), why: "view", mode: "view", target: v.target_s || (nf422Is4K() ? 300 : 180), ahead_s: v.ahead_s, stored_mb: v.stored_mb, ahead_mb: v.ahead_mb,
     ratio: v.ratio, eta_s: v.eta_s, intake: v.intake_mbps, br: v.bitrate_mbps || v.play_mbps, state: v.state, full: v.state === "full", at: c.t || 0, since: Math.round((Date.now() - BV.t0) / 1000), outage_s: v.outage_s || 0,
-    source: v.source || "", pinned: !!v.pinned, debrid: (typeof NF423 === "object" && NF423.st && NF423.st.debrid) || null };
+    source: v.source || "", pinned: !!v.pinned, debrid: (typeof NF423 === "object" && NF423.px && NF423.px.debrid) || null };
 }
 function n4BufLines(m, f) {
   if (!m) {

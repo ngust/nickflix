@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
-VERSION = "4.24.0"
+VERSION = "4.25.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -108,7 +108,7 @@ CFG = {
     "host_cooldown": float(env("NF_HOST_COOLDOWN", "360")),     # 4.22.0: seconds to skip a timed-out/failed host before retrying it
     "failover_timeout": float(env("NF_FAILOVER_TIMEOUT", "6")), # 4.22.0: connect/header timeout when backup hosts are configured
     "rd_token": env("NF_RD_TOKEN", ""),                         # 4.23.0: Real-Debrid API private token (never logged/committed)
-    "rd_timeout": float(env("NF_RD_TIMEOUT", "5")),             # 4.23.0: max seconds to resolve a title on Real-Debrid before falling back
+    "rd_timeout": float(env("NF_RD_TIMEOUT", "9")),             # 4.25.0: max seconds to resolve a title on Real-Debrid before falling back (was 5)
     "rd_ttl": float(env("NF_RD_TTL", "7200")),                  # 4.23.0: seconds to cache resolved Real-Debrid direct CDN URLs in RAM
     "rd_max_gb": float(env("NF_RD_MAX_GB", "25")),              # 4.23.0: skip multi-GB remuxes larger than this
     "rd_api": env("NF_RD_API", "https://api.real-debrid.com/rest/1.0").rstrip("/"),
@@ -678,6 +678,10 @@ RD_CACHE = {}   # redacted VOD path -> {url, ctype, filename, filesize, title, i
 RD_NEG = {}     # redacted VOD path -> expires (short negative cache so Range seeks don't re-query)
 RD_META = {}    # (kind, sid) -> {title, year, imdb, season, episode, expires}
 RD_VID_EXTS = (".mp4", ".mkv", ".m4v", ".mov", ".ts", ".avi", ".webm")
+RD_451 = {}          # 4.25.0: infohash -> expires; hashes Real-Debrid refused with HTTP 451 (infringing_file), 60 min
+RD_451_TTL = 3600.0
+RD_TORRENTS = {"at": -1e9, "list": []}   # 4.25.0: short cache (~30 s) of GET /torrents on the account
+RD_TRIES = 12        # 4.25.0: candidate attempts per resolve (was 4)
 
 def rd_ctype_for(filename, fallback="video/mp4"):
     low = (filename or "").lower()
@@ -856,9 +860,53 @@ def rd_select_candidates(streams, max_gb=None, is_series=False):
         if any(k in low for k in ("web-dl", "webdl", "webrip", "bluray", "brrip")): sc += 8.0
         if any(k in low for k in ("x264", "h264", "h.264", "x265", "hevc", "h265", "h.265")): sc += 6.0
         if "remux" in low: sc -= 35.0
-        out.append({"score": sc, "infoHash": ih, "fileIdx": s.get("fileIdx"), "sz_gb": sz_gb, "seeds": seeds})
+        res = "2160p" if is_4k else ("1080p" if is_1080 else "720p")
+        kind = "remux" if "remux" in low else ("bluray" if any(k in low for k in ("bluray", "blu-ray", "brrip", "bdrip")) else ("web" if any(k in low for k in ("web-dl", "webdl", "webrip", "web")) else "other"))
+        out.append({"score": sc, "infoHash": ih, "fileIdx": s.get("fileIdx"), "sz_gb": sz_gb, "seeds": seeds, "res": res, "kind": kind})
     out.sort(key=lambda x: -x["score"])
+    return rd_diversify_candidates(out)
+
+def rd_diversify_candidates(cands):
+    """4.25.0: keep the best-scored candidate first, then interleave the other resolution/source groups
+    (1080p/2160p/720p x WEB/BluRay/REMUX) so that when one release group or pack is refused with 451,
+    the next tries reach different hashes, sizes and resolutions instead of siblings of the same pack."""
+    if len(cands) <= 2: return cands
+    groups = {}
+    for c in cands[1:]:
+        groups.setdefault((c.get("res"), c.get("kind")), []).append(c)
+    order = sorted(groups, key=lambda g: -groups[g][0]["score"])
+    out = [cands[0]]
+    while order:
+        nxt = []
+        for g in order:
+            if groups[g]: out.append(groups[g].pop(0))
+            if groups[g]: nxt.append(g)
+        order = nxt
     return out
+
+def rd_451_cached(ih):
+    t = RD_451.get(ih)
+    if t is None: return False
+    if t <= now(): RD_451.pop(ih, None); return False
+    return True
+
+def rd_451_mark(ih):
+    RD_451[ih] = now() + RD_451_TTL
+    if len(RD_451) > 5000:
+        for k in [k for k, v in RD_451.items() if v <= now()]: RD_451.pop(k, None)
+
+def rd_account_torrents(timeout=2.5, force=False):
+    """4.25.0: torrents already on the Real-Debrid account (cached ~30 s)."""
+    if not force and now() - RD_TORRENTS["at"] < 30.0:
+        return RD_TORRENTS["list"]
+    try:
+        _, lst = rd_api_call("GET", "/torrents?limit=500", timeout=timeout)
+        RD_TORRENTS["list"] = [t for t in (lst or []) if isinstance(t, dict)] if isinstance(lst, list) else []
+        RD_TORRENTS["at"] = now()
+    except Exception as e:
+        pdiag("debrid: could not list account torrents: %s" % err(e))
+        RD_TORRENTS["at"] = now() - 20.0   # retry soon, but don't hammer
+    return RD_TORRENTS["list"]
 
 def rd_pick_file(files, file_idx=None, season=None, episode=None):
     vids = [f for f in (files or []) if isinstance(f, dict) and any(str(f.get("path") or "").lower().endswith(e) for e in RD_VID_EXTS)]
@@ -898,19 +946,48 @@ def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, dea
         pdiag("debrid: torrentio error for %s: %s" % (imdb_id, err(e)))
         return None
     cands = rd_select_candidates((d or {}).get("streams"), is_series=is_series)
-    for c in cands[:4]:
-        if now() >= deadline: break
+    n_all = len(cands)
+    cands = [c for c in cands if not rd_451_cached(c["infoHash"])]
+    if n_all != len(cands):
+        pdiag("debrid: skipping %d candidate(s) for %s cached as 451 infringing_file" % (n_all - len(cands), imdb_id))
+    # 4.25.0: reuse torrents already on the account (e.g. a previously resolved or downloaded copy) before adding magnets
+    acct = {}
+    if cands and now() < deadline - 0.5:
+        want = {c["infoHash"] for c in cands}
+        for t in rd_account_torrents(timeout=min(2.5, rem())):
+            h = str(t.get("hash") or "").strip().lower()
+            if h in want and str(t.get("status") or "") not in ("magnet_error", "error", "virus", "dead"):
+                prev = acct.get(h)
+                if prev is None or (str(t.get("status")) == "downloaded" and str(prev.get("status")) != "downloaded"):
+                    acct[h] = t
+    if acct:
+        # try candidates that are already on the account first (instant, no addMagnet), keeping their relative order
+        cands = [c for c in cands if c["infoHash"] in acct] + [c for c in cands if c["infoHash"] not in acct]
+    tries = 0
+    for c in cands:
+        if tries >= RD_TRIES or now() >= deadline: break
+        tries += 1
         tid = None
         keep_tid = False
+        preexisting = False
         try:
-            _, added = rd_api_call("POST", "/torrents/addMagnet", {"magnet": "magnet:?xt=urn:btih:" + c["infoHash"]}, timeout=min(3.0, rem()))
-            tid = (added or {}).get("id")
+            ex = acct.get(c["infoHash"])
+            if ex and ex.get("id"):
+                tid = ex.get("id"); preexisting = True
+                pdiag("debrid: reusing account torrent %s for %s (%s)" % (tid, imdb_id, c["infoHash"][:10]))
+            else:
+                _, added = rd_api_call("POST", "/torrents/addMagnet", {"magnet": "magnet:?xt=urn:btih:" + c["infoHash"]}, timeout=min(3.0, rem()))
+                tid = (added or {}).get("id")
             if not tid or now() >= deadline: continue
             _, info = rd_api_call("GET", "/torrents/info/" + str(tid), timeout=min(3.0, rem()))
             best = rd_pick_file((info or {}).get("files"), c.get("fileIdx"), season, episode)
             if not best or now() >= deadline: continue
-            rd_api_call("POST", "/torrents/selectFiles/" + str(tid), {"files": str(best["id"])}, timeout=min(3.0, rem()))
-            _, info2 = rd_api_call("GET", "/torrents/info/" + str(tid), timeout=min(3.0, rem()))
+            already = [f for f in ((info or {}).get("files") or []) if isinstance(f, dict) and f.get("selected")]
+            if preexisting and (info or {}).get("status") == "downloaded" and (info or {}).get("links") and len(already) == 1 and already[0].get("id") == best.get("id"):
+                info2 = info   # already downloaded with exactly this file selected: its link is ready
+            else:
+                rd_api_call("POST", "/torrents/selectFiles/" + str(tid), {"files": str(best["id"])}, timeout=min(3.0, rem()))
+                _, info2 = rd_api_call("GET", "/torrents/info/" + str(tid), timeout=min(3.0, rem()))
             if (info2 or {}).get("status") != "downloaded" or not (info2 or {}).get("links"):
                 continue
             _, un = rd_api_call("POST", "/unrestrict/link", {"link": info2["links"][0]}, timeout=min(3.0, rem()))
@@ -927,14 +1004,16 @@ def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, dea
             }
         except urllib.error.HTTPError as e:
             if e.code == 451:
-                pdiag("debrid: candidate 451 infringing_file for %s, trying next" % imdb_id)
+                rd_451_mark(c["infoHash"])
+                pdiag("debrid: candidate 451 infringing_file for %s (%s %s %s), cached 60 min, trying next" % (imdb_id, c["infoHash"][:10], c.get("res", ""), c.get("kind", "")))
             else:
                 pdiag("debrid: candidate HTTP %d for %s" % (e.code, imdb_id))
         except Exception as e:
             pdiag("debrid: candidate error for %s: %s" % (imdb_id, err(e)))
         finally:
-            if tid and not keep_tid:
+            if tid and not keep_tid and not preexisting:   # never delete torrents that were already on the account
                 rd_delete_quiet(tid, timeout=1.5)
+    if cands: pdiag("debrid: no playable Real-Debrid candidate for %s after %d attempt(s)" % (imdb_id, tries))
     return None
 
 def rd_resolve_vod_sync(path, meta_hint=None, timeout=None):
@@ -2609,20 +2688,152 @@ def yt_sapisidhash(cookie_str, origin="https://www.youtube.com"):
     sig = hashlib.sha1(("%s %s %s" % (ts, m.group(1), origin)).encode("utf-8")).hexdigest()
     return "SAPISIDHASH %s_%s" % (ts, sig)
 
+YT_VISIONOS_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 YT_CLIENTS = [
-    ("IOS", "20.10.4", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-     {"deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"}),
+    # 4.25.0: VISIONOS first - with visitorData it returns full adaptive streams AND an HLS manifest (720p H.264 + AAC)
+    ("VISIONOS", "1.02", YT_VISIONOS_UA,
+     {"deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.5.23O471"}, "101"),
     ("ANDROID", "20.10.38", "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
-     {"androidSdkVersion": 34}),
-    ("TVHTML5", "7.20250301.00.00", "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36", {}),
+     {"androidSdkVersion": 34}, "3"),
+    ("IOS", "20.10.4", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+     {"deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"}, "5"),
+    ("WEB", "2.20250312.04.00", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36", {}, "1"),
+    ("TVHTML5", "7.20250301.00.00", "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36", {}, "7"),
 ]
+YT_VISITOR = {"v": "", "at": 0.0, "ttl": 1800.0}   # visitorData scraped from a watch page, cached 30 min
+YT_TOKENS = {}      # token -> {"url", "ua", "exp", "kind"}  (HLS sub-playlist / segment upstream URLs, TTL 30 min)
+YT_TOKEN_TTL = 1800.0
+YT_MASTERS = {}     # vid -> {"text", "ua", "exp"} rewritten master playlist cache (short)
+YT_CHUNK = 1 << 20  # bounded upstream chunk for progressive streams
+
+def yt_visitor_data(vid, force=False):
+    if not force and YT_VISITOR["v"] and now() - YT_VISITOR["at"] < YT_VISITOR["ttl"]:
+        return YT_VISITOR["v"]
+    pages = ["https://www.youtube.com/watch?v=" + vid, "https://www.youtube.com/embed/" + vid]   # embed as fallback when the watch page is bot-checked
+    for url in pages:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": YT_VISIONOS_UA, "Accept-Language": "en-US,en;q=0.9"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                html = resp.read(3 << 20).decode("utf-8", "replace")
+            m = re.search(r'"visitorData"\s*:\s*"([^"]+)"', html)
+            if m:
+                try: vd = json.loads('"' + m.group(1) + '"')
+                except Exception: vd = m.group(1)
+                YT_VISITOR["v"] = vd; YT_VISITOR["at"] = now()
+                return vd
+        except Exception as e:
+            log("yt: visitorData fetch failed from %s: %s" % (urllib.parse.urlsplit(url).path, err(e)))
+    return YT_VISITOR["v"] if YT_VISITOR["v"] and now() - YT_VISITOR["at"] < 6 * 3600 else ""
+
+def yt_token(url, ua, kind):
+    t = now()
+    if len(YT_TOKENS) > 20000 or (YT_TOKENS and len(YT_TOKENS) % 500 == 0):
+        for k in [k for k, v in YT_TOKENS.items() if v["exp"] <= t]: YT_TOKENS.pop(k, None)
+    for k, v in YT_TOKENS.items():
+        if v["url"] == url and v["exp"] > t + 60:
+            v["exp"] = t + YT_TOKEN_TTL
+            return k
+    k = hashlib.sha1(("%s|%f|%d" % (url, time.time(), len(YT_TOKENS))).encode()).hexdigest()[:20]
+    YT_TOKENS[k] = {"url": url, "ua": ua, "exp": t + YT_TOKEN_TTL, "kind": kind}
+    return k
+
+def yt_token_get(tok):
+    v = YT_TOKENS.get(tok or "")
+    if not v: return None
+    if v["exp"] <= now():
+        YT_TOKENS.pop(tok, None); return None
+    return v
+
+def yt_host_ok(url):
+    try:
+        h = (urllib.parse.urlsplit(url).hostname or "").lower()
+    except Exception:
+        return False
+    return h.endswith(".googlevideo.com") or h == "googlevideo.com" or h.endswith(".youtube.com") or h == "youtube.com"
+
+def yt_fetch_text(url, ua, timeout=12):
+    req = urllib.request.Request(url, headers={"User-Agent": ua or YT_VISIONOS_UA})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read(8 << 20).decode("utf-8", "replace")
+
+def yt_rewrite_master(text, base, ua):
+    """Rewrite a YouTube HLS master playlist so every sub-playlist goes through /yt/hls_m3u8?u=<token>.
+    Keeps H.264 (avc1) variants up to 1080p when any exist, so Samsung AVPlay decodes them easily."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    variants = []   # (inf_line, uri_line_index)
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith("#EXT-X-STREAM-INF"):
+            j = i + 1
+            while j < len(lines) and (not lines[j].strip() or lines[j].startswith("#")): j += 1
+            if j < len(lines): variants.append((i, j))
+            i = j
+        i += 1
+    def height(inf):
+        m = re.search(r"RESOLUTION=\d+x(\d+)", inf)
+        return int(m.group(1)) if m else 0
+    keep = set()
+    avc = [(a, b) for a, b in variants if "avc1" in lines[a] and height(lines[a]) <= 1080]
+    chosen = avc if avc else variants
+    for a, b in chosen: keep.add(a); keep.add(b)
+    drop = set()
+    for a, b in variants:
+        if a not in keep: drop.add(a); drop.add(b)
+    groups = set()
+    for a, b in chosen:
+        m = re.search(r'AUDIO="([^"]+)"', lines[a])
+        if m: groups.add(m.group(1))
+    out = []
+    uri_re = re.compile(r'URI="([^"]+)"')
+    for idx, ln in enumerate(lines):
+        if idx in drop: continue
+        s = ln.strip()
+        if not s: continue
+        if s.startswith("#EXT-X-MEDIA") and "URI=" in s:
+            g = re.search(r'GROUP-ID="([^"]+)"', s)
+            if groups and "TYPE=AUDIO" in s and g and g.group(1) not in groups: continue
+            def sub(m):
+                u = urllib.parse.urljoin(base, m.group(1))
+                return 'URI="/yt/hls_m3u8?u=%s"' % yt_token(u, ua, "m3u8") if yt_host_ok(u) else m.group(0)
+            out.append(uri_re.sub(sub, s))
+        elif s.startswith("#"):
+            if "URI=" in s:
+                def sub2(m):
+                    u = urllib.parse.urljoin(base, m.group(1))
+                    return 'URI="/yt/hls_m3u8?u=%s"' % yt_token(u, ua, "m3u8") if yt_host_ok(u) else m.group(0)
+                s = uri_re.sub(sub2, s)
+            out.append(s)
+        else:
+            u = urllib.parse.urljoin(base, s)
+            out.append("/yt/hls_m3u8?u=%s" % yt_token(u, ua, "m3u8") if yt_host_ok(u) else s)
+    return "\n".join(out) + "\n", len(chosen)
+
+def yt_rewrite_media(text, base, ua):
+    """Rewrite an HLS media playlist: segment lines and EXT-X-MAP / EXT-X-KEY URIs -> /yt/hls_seg?u=<token>."""
+    out = []
+    uri_re = re.compile(r'URI="([^"]+)"')
+    for ln in text.replace("\r\n", "\n").split("\n"):
+        s = ln.strip()
+        if not s: continue
+        if s.startswith("#"):
+            if "URI=" in s and s.startswith(("#EXT-X-MAP", "#EXT-X-KEY", "#EXT-X-PRELOAD-HINT", "#EXT-X-PART")):
+                def sub(m):
+                    u = urllib.parse.urljoin(base, m.group(1))
+                    return 'URI="/yt/hls_seg?u=%s"' % yt_token(u, ua, "seg") if yt_host_ok(u) else m.group(0)
+                s = uri_re.sub(sub, s)
+            out.append(s)
+        else:
+            u = urllib.parse.urljoin(base, s)
+            out.append("/yt/hls_seg?u=%s" % yt_token(u, ua, "seg") if yt_host_ok(u) else s)
+    return "\n".join(out) + "\n"
 
 def yt_pick_streams(sd):
     fmts = [f for f in (sd.get("formats") or []) if f.get("url") and "video/mp4" in str(f.get("mimeType", ""))]
     if fmts:
         fmts.sort(key=lambda f: (1 if f.get("itag") == 22 else 0, int(f.get("height") or 0), int(f.get("bitrate") or 0)), reverse=True)
         best = fmts[0]
-        return {"mode": "muxed", "video": best["url"], "audio": "", "vtype": "video/mp4", "atype": "", "quality": best.get("qualityLabel") or ("%sp" % (best.get("height") or ""))}
+        return {"mode": "muxed", "video": best["url"], "audio": "", "vtype": "video/mp4", "atype": "", "quality": best.get("qualityLabel") or ("%sp" % (best.get("height") or "")),
+                "vlen": int(best.get("contentLength") or 0), "alen": 0}
     afmts = sd.get("adaptiveFormats") or []
     vids = [f for f in afmts if f.get("url") and str(f.get("mimeType", "")).startswith("video/mp4") and "avc1" in str(f.get("mimeType", ""))]
     if not vids:
@@ -2636,9 +2847,10 @@ def yt_pick_streams(sd):
         vids.sort(key=vscore, reverse=True)
         auds.sort(key=lambda f: int(f.get("bitrate") or 0), reverse=True)
         bv, ba = vids[0], auds[0]
-        return {"mode": "split", "video": bv["url"], "audio": ba["url"], "vtype": "video/mp4", "atype": "audio/mp4", "quality": bv.get("qualityLabel") or ("%sp" % (bv.get("height") or ""))}
+        return {"mode": "split", "video": bv["url"], "audio": ba["url"], "vtype": "video/mp4", "atype": "audio/mp4", "quality": bv.get("qualityLabel") or ("%sp" % (bv.get("height") or "")),
+                "vlen": int(bv.get("contentLength") or 0), "alen": int(ba.get("contentLength") or 0)}
     if sd.get("hlsManifestUrl"):
-        return {"mode": "hls", "video": sd["hlsManifestUrl"], "audio": "", "vtype": "application/vnd.apple.mpegurl", "atype": "", "quality": "HLS"}
+        return {"mode": "hls", "video": sd["hlsManifestUrl"], "audio": "", "vtype": "application/vnd.apple.mpegurl", "atype": "", "quality": "HLS", "vlen": 0, "alen": 0}
     return None
 
 def yt_resolve_sync(vid, use_account=True):
@@ -2650,13 +2862,14 @@ def yt_resolve_sync(vid, use_account=True):
     if c and c["expires"] > now():
         return c["data"]
     last_err = "no playable YouTube stream found"
-    for cname, cver, ua, extra in YT_CLIENTS:
-        payload = {
-            "videoId": vid,
-            "context": {"client": {"clientName": cname, "clientVersion": cver, "hl": "en", "gl": "US", **extra}},
-            "contentCheckOk": True, "racyCheckOk": True,
-        }
-        hdrs = {"Content-Type": "application/json", "User-Agent": ua}
+    visitor = yt_visitor_data(vid)
+    best_fallback = None
+    for cname, cver, ua, extra, cid in YT_CLIENTS:
+        client = {"clientName": cname, "clientVersion": cver, "hl": "en", "gl": "US", **extra}
+        if visitor: client["visitorData"] = visitor
+        payload = {"videoId": vid, "context": {"client": client}, "contentCheckOk": True, "racyCheckOk": True}
+        hdrs = {"Content-Type": "application/json", "User-Agent": ua, "X-YouTube-Client-Name": cid, "X-YouTube-Client-Version": cver}
+        if visitor: hdrs["X-Goog-Visitor-Id"] = visitor
         if signed:
             if YT["oauth_token"]:
                 hdrs["Authorization"] = "Bearer " + YT["oauth_token"]
@@ -2671,45 +2884,112 @@ def yt_resolve_sync(vid, use_account=True):
                 d = json.loads(resp.read().decode("utf-8", "replace"))
             ps = d.get("playabilityStatus") or {}
             if ps.get("status") != "OK":
-                last_err = ps.get("reason") or ps.get("status") or last_err
+                last_err = "%s: %s" % (cname, ps.get("reason") or ps.get("status") or "not playable")
+                log("yt: %s client %s -> %s" % (vid, cname, last_err))
+                if cname == "VISIONOS" and not visitor:
+                    visitor = yt_visitor_data(vid, force=True)
                 continue
-            pick = yt_pick_streams(d.get("streamingData") or {})
-            if not pick:
-                last_err = "no compatible MP4/HLS formats"
+            sd = d.get("streamingData") or {}
+            pick = yt_pick_streams(sd)
+            hls = sd.get("hlsManifestUrl") or ""
+            if not pick and not hls:
+                last_err = "%s: no compatible MP4/HLS formats" % cname
                 continue
             vd = d.get("videoDetails") or {}
+            # 4.25.0: HLS is the primary trailer path (single multiplexed stream that Tizen AVPlay plays reliably)
+            if hls:
+                mode = "hls"
+                prog = pick if pick and pick["mode"] != "hls" else None
+                quality = "HLS"
+                if prog: quality = prog["quality"] or "HLS"
+            else:
+                mode = pick["mode"]; prog = pick; quality = pick["quality"]
             res = {
                 "ok": True, "id": vid, "title": vd.get("title") or "", "duration": int(vd.get("lengthSeconds") or 0),
-                "mode": pick["mode"], "quality": pick["quality"], "ua": ua,
-                "_video": pick["video"], "_audio": pick["audio"], "vtype": pick["vtype"], "atype": pick["atype"],
+                "mode": mode, "quality": quality, "ua": ua,
+                "_hls": hls,
+                "_video": (prog["video"] if prog else hls), "_audio": (prog["audio"] if prog else ""),
+                "_pmode": (prog["mode"] if prog else ""),
+                "vtype": (prog["vtype"] if prog else "application/vnd.apple.mpegurl"), "atype": (prog["atype"] if prog else ""),
+                "_vlen": (prog.get("vlen", 0) if prog else 0), "_alen": (prog.get("alen", 0) if prog else 0),
                 "account": YT["account"] if YT["enabled"] else "", "signed_in": signed, "auth_method": YT["method"] if signed else "none",
                 "client": cname,
             }
-            YT["hits"] += 1
-            YT_CACHE[ckey] = {"expires": now() + 900, "data": res}
-            if len(YT_CACHE) > 40:
-                oldest = sorted(YT_CACHE.items(), key=lambda kv: kv[1]["expires"])[:10]
-                for k0, _ in oldest: YT_CACHE.pop(k0, None)
-            return res
+            if mode == "hls" or cname == "VISIONOS" or best_fallback is None:
+                chosen = res
+                if mode == "hls":
+                    YT["hits"] += 1
+                    YT_CACHE[ckey] = {"expires": now() + 900, "data": chosen}
+                    yt_cache_trim()
+                    return chosen
+                if best_fallback is None: best_fallback = res
+                # VISIONOS without HLS but with streams: keep looking for an HLS client first
+                continue
         except Exception as e:
-            last_err = str(e)[:120]
+            last_err = "%s: %s" % (cname, str(e)[:120])
+            log("yt: %s client %s error: %s" % (vid, cname, str(e)[:120]))
+    if best_fallback is not None:
+        YT["hits"] += 1
+        YT_CACHE[ckey] = {"expires": now() + 600, "data": best_fallback}
+        yt_cache_trim()
+        return best_fallback
     YT["errors"] += 1
+    log("yt: %s resolve failed: %s" % (vid, last_err))
     return {"ok": False, "id": vid, "error": last_err, "account": YT["account"] if YT["enabled"] else "", "signed_in": signed}
+
+def yt_cache_trim():
+    if len(YT_CACHE) > 40:
+        oldest = sorted(YT_CACHE.items(), key=lambda kv: kv[1]["expires"])[:10]
+        for k0, _ in oldest: YT_CACHE.pop(k0, None)
 
 def yt_public_info(res):
     if not res.get("ok"): return res
     vid = urllib.parse.quote(res["id"])
     out = {k: v for k, v in res.items() if not k.startswith("_") and k != "ua"}
-    if res["mode"] == "muxed":
+    pm = res.get("_pmode") or res["mode"]
+    if res["mode"] == "hls":
+        out["hls_url"] = "/yt/hls?v=%s" % vid
+    # progressive URLs (fallback): video_url/audio_url keep their old meaning for muxed/split
+    if pm == "muxed":
         out["video_url"] = "/yt/stream?v=%s&kind=muxed" % vid
         out["audio_url"] = ""
-    elif res["mode"] == "split":
+    elif pm == "split":
         out["video_url"] = "/yt/stream?v=%s&kind=video" % vid
         out["audio_url"] = "/yt/stream?v=%s&kind=audio" % vid
+    elif res["mode"] == "hls":
+        out["video_url"] = out["hls_url"]
+        out["audio_url"] = ""
     else:
         out["video_url"] = "/yt/stream?v=%s&kind=hls" % vid
         out["audio_url"] = ""
+    if res["mode"] == "hls": out["fallback_mode"] = pm if pm != "hls" else ""
     return out
+
+def yt_probe_len(url, ua):
+    """Total size of a progressive stream via a 1-byte bounded range (HEAD / unranged GET are refused with 403)."""
+    req = urllib.request.Request(url, headers={"User-Agent": ua, "Range": "bytes=0-0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        cr = resp.headers.get("Content-Range") or ""
+        resp.read(16)
+    m = re.search(r"/(\d+)\s*$", cr)
+    return int(m.group(1)) if m else 0
+
+def yt_parse_range(rng, size):
+    """-> (start, end, partial, open_ended) ; end inclusive"""
+    if not rng: return 0, size - 1, False, True
+    m = re.match(r"^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$", rng)
+    if not m or (not m.group(1) and not m.group(2)): return 0, size - 1, False, True
+    if not m.group(1):   # suffix range: last N bytes
+        n = int(m.group(2)); start = max(0, size - n); return start, size - 1, True, False
+    start = int(m.group(1))
+    if not m.group(2): return start, size - 1, True, True
+    end = min(int(m.group(2)), size - 1)
+    return start, end, True, False
+
+async def yt_send_text(w, code, text, ctype):
+    body = text.encode("utf-8")
+    txt = {200: "OK", 404: "Not Found", 502: "Bad Gateway"}.get(code, "OK")
+    w.write(("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (code, txt, ctype, len(body))).encode() + body)
 
 async def serve_yt(meth, path, target, headers, r, w):
     if meth == "OPTIONS":
@@ -2737,49 +3017,172 @@ async def serve_yt(meth, path, target, headers, r, w):
     use_acct = (q.get("acct") or ["1"])[0] != "0"
     loop = asyncio.get_running_loop()
     if path == "/yt/info":
+        t0 = now()
         res = await loop.run_in_executor(None, yt_resolve_sync, vid, use_acct)
-        return reply(w, 200 if res.get("ok") else 502, yt_public_info(res))
+        pub = yt_public_info(res)
+        if res.get("ok"):
+            log("yt/info %s -> ok mode=%s client=%s quality=%s fallback=%s (%.2fs)" % (vid, res.get("mode"), res.get("client"), res.get("quality"), res.get("_pmode") or "-", now() - t0))
+        else:
+            log("yt/info %s -> failed: %s (%.2fs)" % (vid, res.get("error"), now() - t0))
+        return reply(w, 200 if res.get("ok") else 502, pub)
+    if path == "/yt/hls":
+        res = await loop.run_in_executor(None, yt_resolve_sync, vid, use_acct)
+        if not res.get("ok"):
+            log("yt/hls %s -> resolve failed: %s" % (vid, res.get("error")))
+            return reply(w, 502, {"ok": False, "error": res.get("error") or "resolve failed"})
+        if not res.get("_hls"):
+            log("yt/hls %s -> no HLS manifest (mode=%s)" % (vid, res.get("mode")))
+            return reply(w, 404, {"ok": False, "error": "no HLS manifest for this video"})
+        try:
+            cm = YT_MASTERS.get(vid)
+            if cm and cm["exp"] > now() and cm["src"] == res["_hls"]:
+                text, nv = cm["text"], cm["n"]
+            else:
+                ua = res.get("ua") or YT_VISIONOS_UA
+                raw = await loop.run_in_executor(None, yt_fetch_text, res["_hls"], ua)
+                text, nv = yt_rewrite_master(raw, res["_hls"], ua)
+                YT_MASTERS[vid] = {"text": text, "exp": now() + 600, "src": res["_hls"], "n": nv}
+                if len(YT_MASTERS) > 40: YT_MASTERS.pop(next(iter(YT_MASTERS)), None)
+            log("yt/hls %s -> master playlist, %d variant(s), client=%s" % (vid, nv, res.get("client")))
+            if meth == "HEAD":
+                body = text.encode()
+                w.write(("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body)).encode()); return
+            return await yt_send_text(w, 200, text, "application/vnd.apple.mpegurl")
+        except urllib.error.HTTPError as e:
+            log("yt/hls %s -> upstream HTTP %d, dropping cached resolve" % (vid, e.code))
+            YT_CACHE.clear(); YT_MASTERS.pop(vid, None)
+            return reply(w, 502, {"ok": False, "error": "HLS manifest HTTP %d" % e.code})
+        except Exception as e:
+            log("yt/hls %s -> error: %s" % (vid, err(e)))
+            return reply(w, 502, {"ok": False, "error": "HLS manifest error"})
+    if path == "/yt/hls_m3u8":
+        tok = (q.get("u") or [""])[0]
+        ent = yt_token_get(tok)
+        if not ent:
+            log("yt/hls_m3u8 -> unknown or expired token")
+            return reply(w, 404, {"ok": False, "error": "unknown or expired playlist token"})
+        try:
+            raw = await loop.run_in_executor(None, yt_fetch_text, ent["url"], ent["ua"])
+            if raw.lstrip().startswith("#EXTM3U") and "#EXT-X-STREAM-INF" in raw:
+                text, _ = yt_rewrite_master(raw, ent["url"], ent["ua"])
+            else:
+                text = yt_rewrite_media(raw, ent["url"], ent["ua"])
+            if meth == "HEAD":
+                w.write(("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(text.encode())).encode()); return
+            return await yt_send_text(w, 200, text, "application/vnd.apple.mpegurl")
+        except Exception as e:
+            log("yt/hls_m3u8 -> error: %s" % err(e))
+            return reply(w, 502, {"ok": False, "error": "playlist error"})
+    if path == "/yt/hls_seg":
+        tok = (q.get("u") or [""])[0]
+        ent = yt_token_get(tok)
+        if not ent:
+            log("yt/hls_seg -> unknown or expired token")
+            return reply(w, 404, {"ok": False, "error": "unknown or expired segment token"})
+        rng = headers.get("range")
+        def _get():
+            req = urllib.request.Request(ent["url"], headers={"User-Agent": ent["ua"] or YT_VISIONOS_UA})
+            return urllib.request.urlopen(req, timeout=20)
+        try:
+            resp = await loop.run_in_executor(None, _get)
+            data = await loop.run_in_executor(None, resp.read)
+            ctype = resp.headers.get("Content-Type") or "video/mp4"
+            resp.close()
+        except urllib.error.HTTPError as e:
+            log("yt/hls_seg -> upstream HTTP %d" % e.code)
+            w.write(("HTTP/1.1 %d %s\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % (e.code, e.reason)).encode()); return
+        except Exception as e:
+            log("yt/hls_seg -> error: %s" % err(e))
+            w.write(b"HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
+        total = len(data)
+        start, end, partial = 0, total - 1, False
+        if rng:
+            m = re.match(r"^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$", rng)
+            if m and (m.group(1) or m.group(2)):
+                if not m.group(1):
+                    start = max(0, total - int(m.group(2))); end = total - 1
+                else:
+                    start = int(m.group(1)); end = min(int(m.group(2)), total - 1) if m.group(2) else total - 1
+                if start >= total or start > end:
+                    w.write(("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%d\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % total).encode()); return
+                partial = True
+        body = data[start:end + 1]
+        h = ["HTTP/1.1 %s" % ("206 Partial Content" if partial else "200 OK"), "Content-Type: %s" % ctype, "Accept-Ranges: bytes",
+             "Access-Control-Allow-Origin: *", "Content-Length: %d" % len(body), "Connection: close"]
+        if partial: h.append("Content-Range: bytes %d-%d/%d" % (start, end, total))
+        w.write(("\r\n".join(h) + "\r\n\r\n").encode("latin-1"))
+        if meth != "HEAD":
+            try:
+                w.write(body); await w.drain()
+            except (ConnectionError, OSError): pass
+        return
     if path == "/yt/stream":
         kind = (q.get("kind") or ["muxed"])[0]
         res = await loop.run_in_executor(None, yt_resolve_sync, vid, use_acct)
         if not res.get("ok"):
+            log("yt/stream %s -> resolve failed: %s" % (vid, res.get("error")))
             return reply(w, 502, {"ok": False, "error": res.get("error") or "resolve failed"})
-        url = res["_audio"] if kind == "audio" else res["_video"]
+        if kind == "audio":
+            url, known, ctype0 = res["_audio"], res.get("_alen") or 0, res["atype"] or "audio/mp4"
+        elif kind == "hls":
+            url, known, ctype0 = res.get("_hls") or "", 0, "application/vnd.apple.mpegurl"
+        else:
+            url, known, ctype0 = res["_video"], res.get("_vlen") or 0, res["vtype"] or "video/mp4"
         if not url:
             return reply(w, 404, {"ok": False, "error": "stream kind unavailable"})
-        req_hdrs = {"User-Agent": res.get("ua") or "Mozilla/5.0"}
-        if headers.get("range"): req_hdrs["Range"] = headers["range"]
-        def _open():
-            req = urllib.request.Request(url, headers=req_hdrs, method="HEAD" if meth == "HEAD" else "GET")
-            return urllib.request.urlopen(req, timeout=15)
+        ua = res.get("ua") or YT_VISIONOS_UA
+        if kind == "hls":   # playlists are small and not range-restricted
+            try:
+                raw = await loop.run_in_executor(None, yt_fetch_text, url, ua)
+                return await yt_send_text(w, 200, raw, ctype0)
+            except Exception as e:
+                log("yt/stream %s hls -> error %s" % (vid, err(e)))
+                return reply(w, 502, {"ok": False, "error": "hls error"})
+        size = known
+        if not size:
+            try: size = await loop.run_in_executor(None, yt_probe_len, url, ua)
+            except Exception as e:
+                log("yt/stream %s %s -> size probe failed: %s" % (vid, kind, err(e)))
+                YT_CACHE.clear()
+                w.write(b"HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
+        start, end, partial, _open = yt_parse_range(headers.get("range"), size)
+        if size <= 0 or start >= size or start > end:
+            w.write(("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%d\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % size).encode()); return
+        h = ["HTTP/1.1 %s" % ("206 Partial Content" if partial else "200 OK"), "Content-Type: %s" % ctype0, "Accept-Ranges: bytes",
+             "Access-Control-Allow-Origin: *", "Content-Length: %d" % (end - start + 1), "Connection: close"]
+        if partial: h.append("Content-Range: bytes %d-%d/%d" % (start, end, size))
+        w.write(("\r\n".join(h) + "\r\n\r\n").encode("latin-1"))
+        await w.drain()
+        if meth == "HEAD": return
+        pos = start
+        sent = 0
         try:
-            resp = await loop.run_in_executor(None, _open)
-        except urllib.error.HTTPError as e:
-            w.write(("HTTP/1.1 %d %s\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % (e.code, e.reason)).encode()); return
-        except Exception:
-            w.write(b"HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
-        try:
-            st = getattr(resp, "status", 200)
-            ctype = resp.headers.get("Content-Type") or (res["atype"] if kind == "audio" else res["vtype"])
-            clen = resp.headers.get("Content-Length")
-            crng = resp.headers.get("Content-Range")
-            out_h = ["HTTP/1.1 %d %s" % (st, "Partial Content" if st == 206 else "OK"),
-                     "Content-Type: %s" % ctype, "Accept-Ranges: bytes", "Access-Control-Allow-Origin: *", "Connection: close"]
-            if clen: out_h.append("Content-Length: %s" % clen)
-            if crng: out_h.append("Content-Range: %s" % crng)
-            w.write(("\r\n".join(out_h) + "\r\n\r\n").encode("latin-1"))
-            await w.drain()
-            if meth != "HEAD":
-                while True:
-                    chunk = await loop.run_in_executor(None, resp.read, 65536)
-                    if not chunk: break
-                    w.write(chunk)
-                    await w.drain()
+            while pos <= end:
+                ce_ = min(end, pos + YT_CHUNK - 1)
+                def _chunk(a=pos, b=ce_):
+                    req = urllib.request.Request(url, headers={"User-Agent": ua, "Range": "bytes=%d-%d" % (a, b)})
+                    with urllib.request.urlopen(req, timeout=20) as resp:
+                        return resp.read()
+                try:
+                    data = await loop.run_in_executor(None, _chunk)
+                except urllib.error.HTTPError as e:
+                    if e.code in (403, 410):
+                        # expired URL: re-resolve once and continue from the same offset
+                        YT_CACHE.clear()
+                        res2 = await loop.run_in_executor(None, yt_resolve_sync, vid, use_acct)
+                        url2 = (res2.get("_audio") if kind == "audio" else res2.get("_video")) if res2.get("ok") else ""
+                        if not url2: raise
+                        url = url2; ua = res2.get("ua") or ua
+                        data = await loop.run_in_executor(None, _chunk)
+                    else:
+                        raise
+                if not data: break
+                w.write(data); await w.drain()
+                pos += len(data); sent += len(data)
         except (ConnectionError, asyncio.CancelledError, OSError):
             pass
-        finally:
-            try: resp.close()
-            except Exception: pass
+        except Exception as e:
+            log("yt/stream %s %s -> error after %d bytes: %s" % (vid, kind, sent, err(e)))
         return
     return reply(w, 404, {"ok": False, "error": "not found"})
 

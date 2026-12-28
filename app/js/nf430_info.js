@@ -431,10 +431,114 @@ function n430TrailerStopMedia() {
   var v = NF430I.trVid, a = NF430I.trAud;
   NF430I.trVid = null; NF430I.trAud = null;
   clearInterval(NF430I.trTick); NF430I.trTick = null;
+  n430TrailerAvStop();
   try { if (v) { v.pause(); v.removeAttribute("src"); v.load(); } } catch (e) {}
   try { if (a) { a.pause(); a.removeAttribute("src"); a.load(); } } catch (e) {}
 }
+/* ---------- 4.32.0: HLS trailers through Samsung AVPlay (single multiplexed stream) ---------- */
+function n430AvOK() { try { return !!(window.webapis && webapis.avplay && document.getElementById("av")); } catch (e) { return false; } }
+function n430AvState() { try { return webapis.avplay.getState() || ""; } catch (e) { return ""; } }
+function n430TrailerAvStyle() {
+  try {
+    if (document.getElementById("nf-trav-style") || !document.createElement) return;
+    var st = document.createElement("style"); st.id = "nf-trav-style";
+    /* AVPlay draws on the hardware plane behind the page: make every layer above the trailer box transparent */
+    st.textContent = "body.nf-trav,html.nf-trav{background:transparent!important}" +
+      "body.nf-trav #av{display:block!important}" +
+      "body.nf-trav #app,body.nf-trav #details,body.nf-trav #settings,body.nf-trav #nf-more{visibility:hidden!important}" +
+      "#nf-trailer.tr-av{background:transparent!important}" +
+      "#nf-trailer.tr-av .tr-top,#nf-trailer.tr-av .tr-hud{background:#000}" +
+      "#nf-trailer.tr-av .tr-foot{background:#000}" +
+      "#nf-trailer .tr-av-hole{width:100%;height:100%;background:transparent}";
+    (document.head || document.body).appendChild(st);
+  } catch (e) {}
+}
+function n430TrailerAvRect(box) {
+  var x = 120, y = 110, w = 1680, h = 860;
+  try {
+    var r = box.getBoundingClientRect();
+    var ww = window.innerWidth || 1920, wh = window.innerHeight || 1080;
+    if (r && r.width > 10 && r.height > 10) {
+      var sx = 1920 / ww, sy = 1080 / wh;
+      x = Math.round(r.left * sx); y = Math.round(r.top * sy); w = Math.round(r.width * sx); h = Math.round(r.height * sy);
+    }
+  } catch (e) {}
+  return [Math.max(0, x), Math.max(0, y), Math.min(1920, w), Math.min(1080, h)];
+}
+function n430TrailerAvStop() {
+  if (!NF430I.trAV) return;
+  NF430I.trAV = false; NF430I.trAvPaused = false;
+  clearTimeout(NF430I.trAvPrepT); NF430I.trAvPrepT = null;
+  try { var st = n430AvState(); if (st && st !== "NONE" && st !== "IDLE") webapis.avplay.stop(); } catch (e) {}
+  try { webapis.avplay.close(); } catch (e2) {}
+  try { webapis.avplay.setListener({}); } catch (e3) {}
+  try {
+    document.body.classList.remove("nf-trav");
+    if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("nf-trav");
+    if (NF430I.trailer) NF430I.trailer.classList.remove("tr-av");
+  } catch (e4) {}
+}
+function n430TrailerAvStart(url, box, d, onFail) {
+  var av = webapis.avplay;
+  n430TrailerAvStyle();
+  try { var s0 = n430AvState(); if (s0 && s0 !== "NONE") { try { av.stop(); } catch (e0) {} try { av.close(); } catch (e1) {} } } catch (e2) {}
+  NF430I.trAV = true; NF430I.trAvPaused = false;
+  document.body.classList.add("nf-trav");
+  try { document.documentElement.classList.add("nf-trav"); } catch (e3) {}
+  if (NF430I.trailer && NF430I.trailer.classList) NF430I.trailer.classList.add("tr-av");
+  var hole = ce("div", "tr-av-hole");
+  box.textContent = ""; box.appendChild(hole);
+  var failed = false;
+  function fail(why) {
+    if (failed || !NF430I.trAV) return;
+    failed = true;
+    n430TrailerAvStop();
+    if (NF430I.trailerOpen && onFail) onFail(why);
+  }
+  try {
+    av.open(url);
+    av.setListener({
+      onbufferingstart: function () {},
+      onbufferingprogress: function () {},
+      onbufferingcomplete: function () { if (NF430I.trAV) n430TrailerHud(); },
+      onstreamcompleted: function () {
+        if (!NF430I.trAV) return;
+        NF430I.trAvPaused = true;
+        var st = NF430I.trailer && NF430I.trailer.querySelector(".tr-state"); if (st) st.textContent = "\u25A0 Ended";
+      },
+      oncurrentplaytime: function () {},
+      onerror: function (e) { fail(String(e || "avplay error")); },
+      onerrormsg: function (e, m) { fail(String(e || "") + " " + String(m || "")); }
+    });
+    var rc = n430TrailerAvRect(box);
+    av.setDisplayRect(rc[0], rc[1], rc[2], rc[3]);
+    try { av.setDisplayMethod("PLAYER_DISPLAY_MODE_LETTER_BOX"); } catch (e4) {}
+    NF430I.trAvPrepT = setTimeout(function () { fail("prepare timeout"); }, 25000);
+    av.prepareAsync(function () {
+      clearTimeout(NF430I.trAvPrepT);
+      if (!NF430I.trAV || !NF430I.trailerOpen) return;
+      try { av.setDisplayRect(rc[0], rc[1], rc[2], rc[3]); } catch (e5) {}
+      try { av.play(); } catch (e6) { fail(String(e6)); return; }
+      var foot = NF430I.trailer && NF430I.trailer.querySelector(".tr-foot");
+      if (foot) {
+        var q = d.quality ? d.quality + " \u00b7 " : "";
+        foot.textContent = q + "HLS \u00b7 " + (d.signed_in ? "Signed in (" + (d.account || "YouTube") + ")" : (d.account || "YouTube")) + "  \u00b7  OK Play/Pause  \u00b7  \u25C0\u25B6 Seek 10s  \u00b7  BACK Close";
+      }
+      n430TrailerHud();
+    }, function (e) { clearTimeout(NF430I.trAvPrepT); fail(e && e.name ? e.name : String(e)); });
+  } catch (e) { fail(String(e)); return; }
+  NF430I.trTick = setInterval(function () { if (NF430I.trailerOpen && NF430I.trAV) n430TrailerHud(); }, 400);
+}
 function n430TrailerToggle() {
+  if (NF430I.trAV) {
+    try {
+      var st = n430AvState();
+      if (st === "PLAYING") { webapis.avplay.pause(); NF430I.trAvPaused = true; }
+      else if (st === "PAUSED") { webapis.avplay.play(); NF430I.trAvPaused = false; }
+      n430TrailerHud();
+    } catch (e) {}
+    return;
+  }
   var v = NF430I.trVid, a = NF430I.trAud;
   if (!v) return;
   try {
@@ -449,6 +553,14 @@ function n430TrailerToggle() {
   } catch (e) {}
 }
 function n430TrailerSeek(delta) {
+  if (NF430I.trAV) {
+    try {
+      var ms = Math.round(delta * 1000);
+      if (ms > 0) webapis.avplay.jumpForward(ms, function () { n430TrailerHud(); }, function () {});
+      else webapis.avplay.jumpBackward(-ms, function () { n430TrailerHud(); }, function () {});
+    } catch (e) {}
+    return;
+  }
   var v = NF430I.trVid, a = NF430I.trAud;
   if (!v) return;
   try {
@@ -463,13 +575,70 @@ function n430TrailerSeek(delta) {
 function n430TrailerHud() {
   var el = NF430I.trailer, v = NF430I.trVid;
   if (!el || !NF430I.trailerOpen) return;
-  var cur = v ? (v.currentTime || 0) : 0;
-  var dur = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : (NF430I.trDur || 0);
+  var cur = 0, dur = NF430I.trDur || 0, paused = false;
+  if (NF430I.trAV) {
+    try { cur = (webapis.avplay.getCurrentTime() || 0) / 1000; } catch (e) {}
+    try { var dd = (webapis.avplay.getDuration() || 0) / 1000; if (dd > 0) dur = dd; } catch (e2) {}
+    paused = !!NF430I.trAvPaused;
+  } else {
+    cur = v ? (v.currentTime || 0) : 0;
+    if (v && isFinite(v.duration) && v.duration > 0) dur = v.duration;
+    paused = !!(v && v.paused);
+  }
   var pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
   var fill = el.querySelector(".tr-fill"); if (fill) fill.style.width = pct.toFixed(1) + "%";
   var tm = el.querySelector(".tr-time"); if (tm) tm.textContent = n430FmtSec(cur) + (dur > 0 ? " / " + n430FmtSec(dur) : "");
   var st = el.querySelector(".tr-state");
-  if (st && v) st.textContent = v.paused ? "\u2759\u2759 Paused" : "\u25B6 Playing";
+  if (st && (v || NF430I.trAV) && st.textContent !== "\u25A0 Ended") st.textContent = paused ? "\u2759\u2759 Paused" : "\u25B6 Playing";
+}
+function n430TrailerVideo(base, d, box, id, msg, foot, allowSplit) {
+  box.textContent = "";
+  var v = document.createElement("video");
+  v.className = "tr-vid";
+  v.setAttribute("playsinline", "");
+  v.autoplay = true;
+  var hls = d.mode === "hls" && d.hls_url;
+  var nativeHls = false;
+  try { nativeHls = !!(hls && v.canPlayType && v.canPlayType("application/vnd.apple.mpegurl")); } catch (e) {}
+  var useHls = hls && (nativeHls || !d.video_url || d.video_url === d.hls_url);
+  v.src = base + (useHls ? d.hls_url : d.video_url);
+  box.appendChild(v);
+  NF430I.trVid = v;
+
+  var a = null;
+  var split = !useHls && d.audio_url && (d.mode === "split" || d.fallback_mode === "split");
+  if (split && allowSplit !== false) {
+    a = document.createElement("audio");
+    a.className = "tr-aud";
+    a.src = base + d.audio_url;
+    box.appendChild(a);
+    NF430I.trAud = a;
+    v.addEventListener("play", function () { try { a.currentTime = v.currentTime; a.play(); } catch (e) {} });
+    v.addEventListener("pause", function () { try { a.pause(); } catch (e) {} });
+    v.addEventListener("waiting", function () { try { a.pause(); } catch (e) {} });
+    v.addEventListener("playing", function () { try { if (Math.abs((a.currentTime || 0) - (v.currentTime || 0)) > 0.25) a.currentTime = v.currentTime; a.play(); } catch (e) {} });
+    v.addEventListener("seeked", function () { try { a.currentTime = v.currentTime; if (!v.paused) a.play(); } catch (e) {} });
+    v.addEventListener("ended", function () { try { a.pause(); } catch (e) {} });
+  }
+  v.addEventListener("error", function () {
+    if (!NF430I.trailerOpen) return;
+    NF430I.trFailed = true;
+    foot.textContent = "Playback error. Press OK to retry  \u00b7  BACK to close.";
+  });
+  v.addEventListener("playing", function () {
+    var q = d.quality ? d.quality + " \u00b7 " : "";
+    var authTxt = d.signed_in ? "Signed in (" + (d.account || "YouTube") + ")" : (d.account ? d.account : "YouTube");
+    foot.textContent = q + authTxt + "  \u00b7  OK Play/Pause  \u00b7  \u25C0\u25B6 Seek 10s  \u00b7  BACK Close";
+    n430TrailerHud();
+  });
+  try { v.play(); } catch (e) {}
+  NF430I.trTick = setInterval(function () {
+    if (!NF430I.trailerOpen || !NF430I.trVid) return;
+    if (NF430I.trAud && !NF430I.trVid.paused && Math.abs((NF430I.trAud.currentTime || 0) - (NF430I.trVid.currentTime || 0)) > 0.35) {
+      try { NF430I.trAud.currentTime = NF430I.trVid.currentTime; } catch (e) {}
+    }
+    n430TrailerHud();
+  }, 400);
 }
 function n430TrailerOpen(id, title) {
   if (!id) return;
@@ -511,55 +680,25 @@ function n430TrailerOpen(id, title) {
   var reqUrl = base + "/yt/info?v=" + encodeURIComponent(id) + "&acct=" + (n430YtEnabled() ? "1" : "0");
   n430Get(reqUrl, 15000).then(function (d) {
     if (!NF430I.trailerOpen || NF430I.trailerId !== id) return;
-    if (!d || !d.ok || !d.video_url) {
+    if (!d || !d.ok || !(d.video_url || d.hls_url)) {
       NF430I.trFailed = true;
       msg.textContent = "Could not load YouTube trailer" + (d && d.error ? ": " + d.error : ".");
       foot.textContent = "Press OK to retry  \u00b7  BACK to close";
       return;
     }
     NF430I.trDur = d.duration || 0;
-    box.textContent = "";
-    var v = document.createElement("video");
-    v.className = "tr-vid";
-    v.setAttribute("playsinline", "");
-    v.autoplay = true;
-    v.src = base + d.video_url;
-    box.appendChild(v);
-    NF430I.trVid = v;
-
-    var a = null;
-    if (d.mode === "split" && d.audio_url) {
-      a = document.createElement("audio");
-      a.className = "tr-aud";
-      a.src = base + d.audio_url;
-      box.appendChild(a);
-      NF430I.trAud = a;
-      v.addEventListener("play", function () { try { a.currentTime = v.currentTime; a.play(); } catch (e) {} });
-      v.addEventListener("pause", function () { try { a.pause(); } catch (e) {} });
-      v.addEventListener("waiting", function () { try { a.pause(); } catch (e) {} });
-      v.addEventListener("playing", function () { try { if (Math.abs((a.currentTime || 0) - (v.currentTime || 0)) > 0.25) a.currentTime = v.currentTime; a.play(); } catch (e) {} });
-      v.addEventListener("seeked", function () { try { a.currentTime = v.currentTime; if (!v.paused) a.play(); } catch (e) {} });
-      v.addEventListener("ended", function () { try { a.pause(); } catch (e) {} });
+    var playerBusy = false;
+    try { playerBusy = typeof P === "object" && !!P.open; } catch (e) {}
+    if (d.mode === "hls" && d.hls_url && n430AvOK() && !playerBusy) {
+      /* Tizen: play the proxied HLS master with AVPlay inside the trailer box */
+      n430TrailerAvStart(base + d.hls_url, box, d, function () {
+        if (!NF430I.trailerOpen || NF430I.trailerId !== id) return;
+        /* AVPlay failed: fall back to a single <video> (never dual video+audio on Tizen) */
+        n430TrailerVideo(base, d, box, id, msg, foot, false);
+      });
+      return;
     }
-    v.addEventListener("error", function () {
-      if (!NF430I.trailerOpen) return;
-      NF430I.trFailed = true;
-      foot.textContent = "Playback error. Press OK to retry  \u00b7  BACK to close.";
-    });
-    v.addEventListener("playing", function () {
-      var q = d.quality ? d.quality + " \u00b7 " : "";
-      var authTxt = d.signed_in ? "Signed in (" + (d.account || acct) + ")" : (d.account ? d.account : "YouTube");
-      foot.textContent = q + authTxt + "  \u00b7  OK Play/Pause  \u00b7  \u25C0\u25B6 Seek 10s  \u00b7  BACK Close";
-      n430TrailerHud();
-    });
-    try { v.play(); } catch (e) {}
-    NF430I.trTick = setInterval(function () {
-      if (!NF430I.trailerOpen || !NF430I.trVid) return;
-      if (NF430I.trAud && !NF430I.trVid.paused && Math.abs((NF430I.trAud.currentTime || 0) - (NF430I.trVid.currentTime || 0)) > 0.35) {
-        try { NF430I.trAud.currentTime = NF430I.trVid.currentTime; } catch (e) {}
-      }
-      n430TrailerHud();
-    }, 400);
+    n430TrailerVideo(base, d, box, id, msg, foot, !n430AvOK());
   }, function (err) {
     if (!NF430I.trailerOpen || NF430I.trailerId !== id) return;
     NF430I.trFailed = true;
@@ -582,7 +721,7 @@ function n430TrailerClose() {
   try { if (typeof MI === "object" && MI.open) n4MoreFocus(); else if (D.open) lnFocus(D.ln); } catch (e) {}
 }
 function n430TrailerKey(k, code) {
-  if (k === "back" || code === 10009 || code === 27) { n430TrailerClose(); return; }
+  if (k === "back" || k === "exit" || code === 10009 || code === 27 || code === 10182) { n430TrailerClose(); return; }
   if (k === "enter" || k === "playpause" || k === "play" || k === "pause" || code === 13 || code === 179 || code === 415 || code === 19 || code === 10252) {
     if (NF430I.trFailed && NF430I.trailerId) { n430TrailerOpen(NF430I.trailerId, NF430I.trailerTitle); return; }
     n430TrailerToggle(); return;

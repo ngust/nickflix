@@ -1,3 +1,10 @@
+## 4.32.0 (nfproxy 4.25.0) — YouTube HLS Trailers, Real-Debrid Reliability, Pause/Buffer UI & Live Vetting v2
+
+- **YouTube HLS trailers (`proxy/nfproxy.py`, `app/js/nf430_info.js`).** Switches `nfproxy` to YouTube's visionOS client with watch-page visitor data and proxies its single-stream HLS manifest (`/yt/hls`, `/yt/hls_m3u8`, `/yt/hls_seg`) directly into native Tizen AVPlay inside the trailer modal, with `HEAD` and chunked `/yt/stream` fallback.
+- **Real-Debrid resolution reliability (`proxy/nfproxy.py`).** Adds a 60-minute HTTP 451 (`infringing_file`) infohash cache, reuses existing downloaded `/torrents` on the account before adding magnets, and expands resolution to 12 diversified candidates over a 9-second budget.
+- **Pause & Buffer UI fixes (`app/js/nf423.js`, `app/js/nf424.js`, `app/css/nf430_osd.css`).** Fixes the false `"Debrid Off"` badge bug (`NF423.st` → `NF423.px`) and hides `.n430-src-badge` while the Buffer screen (`body.n4bv`) is open.
+- **Live & Upcoming v2 (`app/js/nf430_live.js`, `app/css/nf430_live.css`).** Simplifies the hub to a 2-column card grid (removing the cramped 3rd preview column) with 6 live-updating filter pills, strict EPG feed vetting that removes "No Program" / "No Information" / "Off Air" and empty event slots outright, live EPG match #1 ranking (`✓ ON NOW`), broadcaster ranking fix (Super Bowl LXI), and automatic feed failover.
+
 ## 4.31.0 (nfproxy 4.24.0) — YouTube Trailer Player, Sideways Reviews, Intro Timing, Pause/ASCII Source & Live Rework
 
 - **Proxy-backed YouTube trailer player & YouTube Account setting (`proxy/nfproxy.py`, `app/js/nf430_info.js`, `app/js/nf4242.js`).** Replaces the Tizen-blocked YouTube iframe with a native `<video>` player backed by `nfproxy` (`/yt/status`, `/yt/stream`, `/yt/account`) supporting remote Play/Pause, ±10s seek, and Back, plus a **YouTube account** setting under **Settings › App & intro** pre-set to `nicholasgust@gmail.com` with a test-player action and optional cookie support.

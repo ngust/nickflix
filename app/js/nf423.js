@@ -157,7 +157,7 @@ function n3Pct(m) {
 function n3SourceInfo(m) {
   var src = String((m && m.source) || "").toLowerCase();
   var pinned = !!(m && m.pinned);
-  var db = (m && m.debrid) || (typeof NF423 === "object" && NF423.st && NF423.st.debrid) || null;
+  var db = (m && m.debrid) || (typeof NF423 === "object" && NF423.px && NF423.px.debrid) || null;
   var dbOn = !!(db && db.enabled);
   if (src === "real-debrid") return { key: "real-debrid", label: "Real-Debrid", node: "REAL-DEBRID", debrid: "engaged", debridText: "Debrid Engaged" };
   if (pinned || src === "local" || src === "downloaded") return { key: "local", label: "Local (NAS)", node: "LOCAL NAS", debrid: "local", debridText: "Downloaded" };
@@ -169,7 +169,7 @@ function n3ResModel() {
   var R = NF423.res, v = R.v || {}, title = String(P.title || "").replace(/\s+/g, " ");
   return { title: title, why: R.why, mode: R.mode, target: R.target, ahead_s: v.ahead_s, stored_mb: v.stored_mb, ahead_mb: v.ahead_mb, ratio: v.ratio, eta_s: v.eta_s, intake: v.intake_mbps, br: v.bitrate_mbps || v.play_mbps,
     state: v.state, full: v.state === "full", at: P.resume || 0, since: Math.round((Date.now() - R.start) / 1000), outage_s: v.outage_s || 0,
-    source: v.source || "", pinned: !!v.pinned, debrid: (NF423.st && NF423.st.debrid) || null };
+    source: v.source || "", pinned: !!v.pinned, debrid: (NF423.px && NF423.px.debrid) || null };
 }
 function n3ResLines(m, f) {
   var W = 50, pct = n3Pct(m), lv = pct == null ? ((f % 48) / 48) * 0.35 : pct / 100, rows = 6, filled = Math.floor(lv * rows + 1e-9), frac = lv * rows - filled;

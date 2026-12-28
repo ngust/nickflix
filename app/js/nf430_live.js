@@ -1,29 +1,25 @@
-/* NickFlix 4.30.0 - Upgraded Live & Upcoming hub:
-   - Clean 6-tab top filter bar inside Live TV ("★ Live & Upcoming"):
-       Major Events | Live Now | Coming Up | Sports & Combat | Specials & Culture | All Channels
-   - Crisp, trap-free D-pad navigation:
-       Left rail (g) <-> Top filter bar (f) <-> Event list (c)
-       UP from first event moves to filter bar; LEFT/RIGHT switches tabs instantly; DOWN/OK enters events;
-       LEFT/BACK returns to left rail; OK tunes immediately (1 feed) or opens Quick Channel Picker (2+ feeds);
-       RIGHT opens Quick Channel Picker; keys 1-3 quick-tune directly.
-   - 4-source Major Events discovery:
-       1. Live public sports schedules (ESPN, NHL API, TheSportsDB Boxing) with combat/major boosts
-       2. Provider live PPV / UFC / Boxing / Olympics / Holiday channel scanner (dead channels filtered via chanOK)
-       3. Upgraded EPG guide scanner (fixes countdown filter bug so New Year's Eve Countdowns & Ball Drop show)
-       4. Dynamic date-aware Major Events Calendar (New Year's Eve, Rose Parade, Winter Classic, CFP/Bowls,
-          Super Bowl, Olympics, Grammys, Oscars, Golden Globes, Stanley Cup, World Cup, F1, UFC/Combat hub)
-   - Tizen WebKit snappy: windowed rendering (7 rows), zero backdrop-filter blur, debounced redraws. */
+/* NickFlix 4.31.1 - Reworked Live & Upcoming Hub:
+   - Clean 2-zone TV layout (Left Category Rail + Full-Width 1424px 2-Column Card Grid; no cramped 3rd preview column)
+   - Live-updating top filter pills: Top Events | Live Now | Tonight | Upcoming | Sports | Specials
+     Moving LEFT/RIGHT on pills updates immediately (no extra OK press); DOWN drops right into the grid.
+   - Reliable feed matching & automatic failover:
+     - Excludes NF422.dead channels with live cache invalidation when NF422.deadT updates
+     - Prefers always-on CA/US HD/FHD linear broadcasters over offline overflow/PPV slots and RAW/4K/HEVC/VIP/BACKUP/foreign feeds
+     - Normalizes channel objects (t: "live") before playItem and auto-advances to the next working feed on playback failure
+   - Zero backdrop-filter blur for snappy Tizen WebKit performance. */
 "use strict";
 
 var NF430_TABS = [
-  { id: "major",    label: "\u2605 Major Events",        short: "Top Events" },
-  { id: "live",     label: "\u25CF Live Now",            short: "Live Now" },
-  { id: "upcoming", label: "\uD83D\uDCC5 Coming Up",    short: "Upcoming" },
+  { id: "major",    label: "\u2605 Major Events",           short: "Top Events" },
+  { id: "live",     label: "\u25CF Live Now",               short: "Live Now" },
+  { id: "tonight",  label: "\uD83C\uDF19 Tonight",         short: "Tonight" },
+  { id: "upcoming", label: "\uD83D\uDCC5 Coming Up",       short: "Upcoming" },
   { id: "sports",   label: "\uD83E\uDD4A Sports & Combat", short: "Sports" },
-  { id: "specials", label: "\uD83C\uDF89 Specials & Culture", short: "Specials" },
+  { id: "specials", label: "\uD83C\uDF89 Specials & Culture", short: "Specials" }
 ];
-var NF430_ROWS = 7;
-var NF430 = { fi: 0, tab: "major", pv: [], pvRef: null, cal: [], calDay: 0, feed: [], feedSrc: "", feedT: 0, feedBusy: false, feedP: null };
+var NF430_ROWS = 8;
+var NF430_COLS = 2;
+var NF430 = { fi: 0, tab: "major", pv: [], pvRef: null, cal: [], calDay: 0, feed: [], feedSrc: "", feedT: 0, feedBusy: false, feedP: null, badCh: {}, badVer: 0, failHop: 0, triedIds: {}, vtop: 0 };
 
 /* ---------- fix EPG regexes so New Year's Eve Countdowns / Olympics / Combat / Bowls are never dropped ---------- */
 try {
@@ -675,11 +671,12 @@ function nf430ImportanceTier(e) {
   return 4;
 }
 function nf430CmpImportance(a, b, now) {
+  now = now || Date.now();
+  var la = ev4Live(a, now) ? 1 : 0, lb = ev4Live(b, now) ? 1 : 0;
+  if (lb !== la) return lb - la;
   var ia = nf430Importance(a), ib = nf430Importance(b);
   if (ib !== ia) return ib - ia;
-  var la = ev4Live(a, now) ? 0 : 1, lb = ev4Live(b, now) ? 0 : 1;
-  if (la !== lb) return la - lb;
-  return (a.start - b.start);
+  return (a.start || 0) - (b.start || 0);
 }
 function nf430CmpBucket(a, b) {
   var d = nf430Importance(b) - nf430Importance(a);
@@ -705,6 +702,7 @@ function nf430PushWhen(pushSec, list, now) {
   pushSec("THIS WEEK", week);
   pushSec("UPCOMING", later);
 }
+
 
 function nf430RowsForTab(tabId, list, now) {
   now = now || Date.now();
@@ -747,6 +745,22 @@ function nf430RowsForTab(tabId, list, now) {
     list.forEach(function (e) { if (ev4Live(e, now)) lvAll.push(e); });
     lvAll.sort(nf430CmpBucket);
     pushSec("LIVE NOW", lvAll);
+    return rows;
+  }
+
+  if (tabId === "tonight") {
+    var tk = dayKey(now), tmk = dayKey(now + 86400000);
+    var lvNow = [], ton = [], tom = [];
+    list.forEach(function (e) {
+      if (ev4Live(e, now)) { lvNow.push(e); return; }
+      var k = dayKey(e.start);
+      if (k === tk) ton.push(e);
+      else if (k === tmk) tom.push(e);
+    });
+    lvNow.sort(nf430CmpBucket); ton.sort(nf430CmpBucket); tom.sort(nf430CmpBucket);
+    pushSec("LIVE NOW", lvNow);
+    pushSec("TONIGHT", ton);
+    if (!lvNow.length && !ton.length) pushSec("TOMORROW", tom);
     return rows;
   }
 
@@ -807,13 +821,15 @@ function nf430RowsForTab(tabId, list, now) {
   return rows;
 }
 
-/* ---------- channel matcher: broadcasters first, generic words never match alone ---------- */
+/* ---------- channel matcher: dead-channel safe, reliability-ranked, broadcasters first ---------- */
 var NF430_GENERIC = {
   world: 1, canada: 1, united: 1, states: 1, american: 1, national: 1, live: 1, cup: 1, open: 1,
   series: 1, championship: 1, classic: 1, night: 1, day: 1, show: 1, tv: 1, network: 1, hd: 1,
   "4k": 1, fhd: 1, uhd: 1, sd: 1, ca: 1, us: 1, uk: 1, the: 1, vs: 1, at: 1, and: 1, game: 1,
   event: 1, events: 1, sports: 1, sport: 1, channel: 1, plus: 1, replay: 1, feed: 1, ppv: 1
 };
+
+var NF430_OFFLINE_CH_RE = /\b(NO\s*EVENT|OFFLINE|NO\s*SIGNAL|COMING\s*SOON|TEST\s*STREAM|PLACEHOLDER|NOT\s*ACTIVE)\b/i;
 
 var NF430_NETS = [
   { key: "NHL NETWORK", alias: ["NHL NETWORK", "NHLN", "NHL NET", "NHL CHANNEL"], re: /NHL\s*(NETWORK|CHANNEL|NET)\b/, plus: /NHL\s*(NETWORK|CHANNEL)?\s*(\+|PLUS)/ },
@@ -835,6 +851,230 @@ var NF430_NETS = [
   { key: "BBC", alias: ["BBC"], re: /\bBBC\b/, plus: null }
 ];
 
+
+/* ---------- 4.31.1 feed vetting: channel name + current EPG program ---------- */
+/* Names / guide titles that mean the feed is empty or inactive ("No Program", "Off Air", ...) */
+var NF430_INACTIVE_RE = /\bNO\s*(?:PROGRAM(?:ME)?S?|INFORMATION|INFO|EVENTS?|BROADCASTS?|SIGNAL|EPG|DATA|SCHEDULE)\b|\bNOT\s+(?:BROADCASTING|AVAILABLE|IN\s+USE|ACTIVE)\b|\bOFF[\s\-]*AIR\b|\b(?:CURRENTLY\s+|CHANNEL\s+|STREAM\s+)?OFFLINE\b|\bSTAY\s+TUNED\b|\bCOMING\s+SOON\b|\bTEST\s*(?:CARD|STREAM|PATTERN)\b|\bPLACEHOLDER\b|\bSTAND[\s\-]*BY\b|\bCLOSED?DOWN\b|\bTO\s+BE\s+(?:ANNOUNCED|CONFIRMED)\b|^\s*(?:TBA|TBC|N\/?A|-+|\.+)\s*$/i;
+var NF430_EPG_TTL = 10 * 60000;
+NF430.epg = NF430.epg || {};
+NF430.epgVer = NF430.epgVer || 0;
+NF430.epgQ = NF430.epgQ || [];
+NF430.epgRun = NF430.epgRun || 0;
+
+function nf430InactiveText(t) {
+  t = String(t == null ? "" : t).replace(/\s+/g, " ").trim();
+  if (!t) return false;
+  return NF430_INACTIVE_RE.test(t);
+}
+function nf430EpgDecode(s) {
+  s = String(s == null ? "" : s);
+  if (typeof b64 === "function") { try { return String(b64(s)).trim(); } catch (e) {} }
+  return s.trim();
+}
+/* Store raw guide listings (placeholder titles kept, unlike the shared EPG cache which drops them) */
+function nf430EpgStore(id, v) {
+  if (!v) { NF430.epg[id] = { t: Date.now(), v: null, fail: true }; return; } /* fetch failed: guide unknown */
+  NF430.epg[id] = { t: Date.now(), v: v };
+  NF430.epgVer++;
+}
+function nf430EpgPump() {
+  while (NF430.epgRun < 2 && NF430.epgQ.length) {
+    (function (id) {
+      NF430.epgRun++;
+      var done = function (v) {
+        nf430EpgStore(id, v);
+        NF430.epgRun--;
+        nf430EpgPump();
+        if (!NF430.epgQ.length && !NF430.epgRun) nf430EpgArrived();
+      };
+      try {
+        api("get_short_epg", "stream_id=" + id + "&limit=6", 10000).then(function (d) {
+          var L = (d && d.epg_listings) || [], v = [];
+          L.forEach(function (x) {
+            var st = +x.start_timestamp, en = +x.stop_timestamp || +x.end_timestamp;
+            if (st && en) v.push({ t: nf430EpgDecode(x.title), s: st * 1000, e: en * 1000 });
+          });
+          done(v);
+        }, function () { done(null); });
+      } catch (e) { done(null); }
+    })(NF430.epgQ.shift());
+  }
+}
+function nf430EpgArrived() {
+  try {
+    if (typeof lgShown === "function" && lgShown() && typeof LG !== "undefined" && LG && LG.gid === "up420" && !(typeof OV !== "undefined" && OV && OV.top && OV.top())) {
+      lgDrawChans();
+    }
+  } catch (e) {}
+  try {
+    if (typeof PK !== "undefined" && PK && PK.item && PK.list && typeof renderPicker === "function" && typeof $ === "function") {
+      var box = $("pick-inner");
+      if (box && box.classList && box.classList.contains("nf430-pk")) renderPicker(PK.list);
+    }
+  } catch (e2) {}
+}
+function nf430EpgWant(ch) {
+  if (!ch || !ch.id || typeof api !== "function") return;
+  var c = NF430.epg[ch.id];
+  if (c && (c.p || (c.t && Date.now() - c.t < NF430_EPG_TTL))) return;
+  NF430.epg[ch.id] = { t: 0, p: true, v: c && c.v };
+  NF430.epgQ.push(ch.id);
+  nf430EpgPump();
+}
+/* Current program for a channel.
+   -> null when no guide is loaded; { loaded, cur: title|null, blank, inactive } otherwise.
+   blank = guide loaded but nothing (or only a placeholder) is scheduled right now. */
+function nf430EpgNow(ch) {
+  if (!ch || !ch.id) return null;
+  var now = Date.now(), v = null, raw = false, t0 = Date.now();
+  var c = NF430.epg[ch.id];
+  if (c && c.v && c.t && t0 - c.t < NF430_EPG_TTL) { v = c.v; raw = true; }
+  if (!v) {
+    try { var e4 = typeof EV4 !== "undefined" && EV4 && EV4.epg && EV4.epg[ch.id]; if (e4 && e4.v && t0 - e4.t < 30 * 60000) { v = e4.v; raw = true; } } catch (x1) {}
+  }
+  if (!v) {
+    try { var g = typeof EPG !== "undefined" && EPG && EPG.c && EPG.c[ch.id]; if (g && g.v && g.t && t0 - g.t < NF430_EPG_TTL) { v = g.v; raw = false; } } catch (x2) {}
+  }
+  if (!v) return null;
+  var cur = null;
+  for (var i = 0; i < v.length; i++) { var x = v[i]; if (x && x.s <= now && now < x.e) { cur = x; break; } }
+  var title = cur ? String(cur.t || "").trim() : null;
+  var inactive = !!(title && nf430InactiveText(title));
+  var blank = !title || inactive;
+  /* Shared cache drops placeholder titles: guide entries exist but none covers now => placeholder / blank slot */
+  if (!raw && !cur && v.length) blank = true;
+  return { loaded: true, cur: title, blank: blank, inactive: inactive };
+}
+function nf430EpgRealTitle(ch) {
+  var g = nf430EpgNow(ch);
+  return g && g.cur && !g.inactive && !g.blank ? g.cur : "";
+}
+function nf430SlotChannel(ch) {
+  var u = String((ch && (ch.up || ch.n)) || "").toUpperCase();
+  if (nf430IsOverflow(u)) return true;
+  if (/\bPPV\b|\bEVENT\s*#?\s*\d+\b|\bLIVE\s*EVENT\b|\bSLOT\b/.test(u)) return true;
+  try { var c = typeof chanCat === "function" ? chanCat(ch) : null; if (c && /PPV/i.test(String(c.ltype || "") + " " + String(c.title || ""))) return true; } catch (e) {}
+  return false;
+}
+/* Empty / inactive feed? Checks channel name AND current EPG title. */
+function nf430FeedInactive(ch, e, q) {
+  if (!ch) return false;
+  var name = String(ch.n || "") + " " + String(ch.up || "");
+  if (nf430InactiveText(name) || NF430_OFFLINE_CH_RE.test(name)) return true;
+  var g = nf430EpgNow(ch);
+  if (!g) return false;
+  if (g.inactive) return true;
+  var isLive = false;
+  try { isLive = !!(e && typeof ev4Live === "function" && ev4Live(e)); } catch (x) {}
+  if (e && isLive && g.blank && nf430SlotChannel(ch)) {
+    var u = String(ch.up || ch.n || "").toUpperCase();
+    var named = null, guided = null;
+    try { named = nf430EventSpecific(e, q || e.q, u); } catch (x2) {}
+    try { if (g.cur) guided = nf430EventSpecific(e, q || e.q, g.cur.toUpperCase()); } catch (x3) {}
+    if (!named && !guided) return true;
+  }
+  return false;
+}
+/* Live event whose current EPG title positively names the event / teams / league */
+function nf430EpgConfirms(ch, e, q) {
+  if (!e) return false;
+  var isLive = false;
+  try { isLive = typeof ev4Live === "function" && ev4Live(e); } catch (x) {}
+  if (!isLive) return false;
+  var t = nf430EpgRealTitle(ch);
+  if (!t) return false;
+  try { return !!nf430EventSpecific(e, q || e.q, t.toUpperCase()); } catch (x2) { return false; }
+}
+/* Remove every feed vetted as empty / inactive ("No Program", "Off Air", empty PPV slot, ...).
+   Nicholas: "IF we can vet them then remove them, no point if there is no feed" - never kept as a fallback. */
+function nf430VetList(list, e, q) {
+  return (list || []).filter(function (m) { return m && m.ch && !nf430FeedInactive(m.ch, e, q); });
+}
+
+function nf430DeadVer() {
+  var dT = 0, dN = 0;
+  try { if (typeof NF422 !== "undefined" && NF422) { dT = NF422.deadT || 0; dN = NF422.deadN || 0; } } catch (e) {}
+  return dT + ":" + dN + ":" + NF430.badVer + ":" + (NF430.epgVer || 0);
+}
+
+function nf430ChanAlive(ch) {
+  if (!ch || !ch.id) return false;
+  try { if (typeof NF422 !== "undefined" && NF422 && NF422.dead && NF422.dead[ch.id]) return false; } catch (e) {}
+  if (typeof chanOK === "function" && !chanOK(ch)) return false;
+  return true;
+}
+
+function nf430NormChan(ch) {
+  if (ch && !ch.t) ch.t = "live";
+  return ch;
+}
+
+function nf430FeedFailedRecently(ch) {
+  if (!ch || !ch.id) return false;
+  var t = NF430.badCh[ch.id];
+  return !!(t && Date.now() - t < 900000);
+}
+
+function nf430FeedCode(ch) {
+  try {
+    var c = typeof chanCat === "function" ? chanCat(ch) : null;
+    if (c && c.code) return String(c.code).toUpperCase();
+  } catch (e) {}
+  var u = String((ch && (ch.up || ch.n)) || "").toUpperCase();
+  if (/^CA[\s|:(]/.test(u)) return "CA";
+  if (/^US[\s|:(]/.test(u)) return "US";
+  if (/^UK[\s|:(]/.test(u)) return "UK";
+  return "";
+}
+
+function nf430ReliabilityBonus(ch) {
+  var s = 0;
+  var u = String((ch && (ch.up || ch.n)) || "").toUpperCase();
+  var code = nf430FeedCode(ch);
+  if (code === "CA") s += 10;
+  else if (code === "US") s += 8;
+  else if (code === "EN") s += 3;
+  else if (code === "PPV") s += 2;
+  else if (code === "UK") s += 0;
+  else if (code) s -= 8;
+
+  if (/\bFHD\b|1080/.test(u)) s += 4.5;
+  else if (/\bHD\b|ᴴᴰ|720/.test(u)) s += 4;
+  if (ch && ch.e) s += 2;
+
+  /* Penalize unreliable IPTV live stream variants on Samsung Tizen AVPlay */
+  if (/\bRAW\b/.test(u)) s -= 8;
+  if (/\b(HEVC|H\.?265)\b/.test(u)) s -= 6;
+  if (/\b(4K|UHD|ᵁᴴᴰ|2160)\b/.test(u)) s -= 4;
+  if (/\bVIP\b/.test(u)) s -= 3;
+  if (/\b(BACKUP|ALT)\b|\(S\)|\[ALT/.test(u)) s -= 5;
+  if (/\b(SD|LOW)\b/.test(u)) s -= 3;
+
+  if (nf430FeedFailedRecently(ch)) s -= 45;
+  return s;
+}
+
+function nf430FeedBadges(ch, kind) {
+  var out = [];
+  var code = nf430FeedCode(ch);
+  if (code) out.push({ txt: code, cls: code === "CA" || code === "US" ? "cc-na" : "cc" });
+  var u = String((ch && (ch.up || ch.n)) || "").toUpperCase();
+  if (/\bFHD\b|1080/.test(u)) out.push({ txt: "FHD", cls: "hd" });
+  else if (/\bHD\b|ᴴᴰ|720/.test(u)) out.push({ txt: "HD", cls: "hd" });
+  else if (/\b(4K|UHD|ᵁᴴᴰ)\b/.test(u)) out.push({ txt: "4K", cls: "warn" });
+  else if (/\bSD\b/.test(u)) out.push({ txt: "SD", cls: "muted" });
+  if (/\bRAW\b/.test(u)) out.push({ txt: "RAW", cls: "warn" });
+  if (kind === "event") out.push({ txt: "EVENT", cls: "ev" });
+  else if (kind === "broadcaster") out.push({ txt: "TV", cls: "tv" });
+  if (nf430FeedFailedRecently(ch)) out.push({ txt: "FAILED", cls: "bad" });
+  return out;
+}
+function nf430PickerBadges(m) {
+  var out = nf430FeedBadges(m.ch, m.kind);
+  if (m.epgOk) out.unshift({ txt: "\u2713 ON NOW", cls: "ev" });
+  return out;
+}
+
 function nf430NormNet(n) {
   return String(n || "").toUpperCase().replace(/[^A-Z0-9+ ]+/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -850,7 +1090,7 @@ function nf430NetDef(n) {
   if (/^RDS/.test(u)) return NF430_NETS[3];
   if (/SPORTSNET|^SN\b/.test(u)) return NF430_NETS[1];
   if (/NHL/.test(u) && /NET|CHANNEL/.test(u)) return NF430_NETS[0];
-  var esc = u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  var esc = u.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
   return { key: u, alias: [u], re: new RegExp("\\b" + esc + "\\b"), plus: null };
 }
 function nf430Blob(e) {
@@ -898,6 +1138,7 @@ function nf430IsOverflow(u) {
   if (/\(\s*(TSN|SN|SPORTSNET|RDS)\s*\+/.test(u)) return true;
   if (/\bREPLAY\b/.test(u)) return true;
   if (/\|/.test(u) && (/\bVS\.?\b|\b\d{4}-\d\d-\d\d\b|\b20\d\d\b|\b\d{1,2}:\d\d\b/.test(u))) return true;
+  if (/\bPPV\b|\bEVENT\s*#?\s*\d+\b/.test(u)) return true;
   return false;
 }
 function nf430LinearBroadcaster(u, def) {
@@ -964,48 +1205,92 @@ function nf430NetsOf(e, q) {
   ((q && q.nets) || []).forEach(add);
   return nets;
 }
+/* Listed broadcasters keep their listing order: the 1st listed network outranks the 2nd, etc.
+   (e.g. Super Bowl listed ABC, ESPN, CTV, TSN -> ABC / ESPN / CTV before TSN) */
+function nf430NetOrderBonus(defs, idx) {
+  if (idx < 0) return 0;
+  return Math.max(0, 15 - idx * 5);
+}
+function nf430ListedIdx(defs, u) {
+  for (var i = 0; i < defs.length; i++) if (nf430LinearBroadcaster(u, defs[i])) return i;
+  return -1;
+}
 function nf430MatchEvent(e, q) {
   q = q || (e && e.q) || (typeof gameQuery === "function" && e ? gameQuery(e) : {}) || {};
   var out = [], seen = {};
+  var isLive = false, m_epg = false;
+  try { isLive = !!(e && typeof ev4Live === "function" && ev4Live(e)); } catch (xL) {}
+
   if (e && e.chs && e.chs.length) {
     e.chs.forEach(function (ch) {
-      if (!ch || seen[ch.id]) return;
-      if (typeof chanOK === "function" && !chanOK(ch)) return;
+      if (!ch || seen[ch.id] || !nf430ChanAlive(ch)) return;
       seen[ch.id] = 1;
-      out.push({ ch: ch, s: 90, why: ["event feed"] });
+      var dm = { ch: nf430NormChan(ch), s: 90 + nf430ReliabilityBonus(ch), why: ["event feed"], kind: "event" };
+      if (nf430EpgConfirms(ch, e, q)) { dm.s += 40; dm.epgOk = true; dm.why = ["guide: on now", "event feed"]; }
+      out.push(dm);
+      nf430EpgWant(ch);
     });
   }
-  if (typeof CH === "undefined" || !CH.all) return out;
+  if (typeof CH === "undefined" || !CH.all) { out = nf430VetList(out, e, q); return out; }
   var kind = nf430SportKind(e);
   var defs = nf430NetsOf(e, q).map(nf430NetDef).filter(Boolean);
   CH.all.forEach(function (ch) {
-    if (!ch || seen[ch.id]) return;
-    if (typeof chanOK === "function" && !chanOK(ch)) return;
+    if (!ch || seen[ch.id] || !nf430ChanAlive(ch)) return;
     var u = String(ch.up || ch.n || "").toUpperCase();
     var catTxt = nf430CatText(ch);
     var overflow = nf430IsOverflow(u);
-    var broadcaster = null;
+    var broadcaster = null, bIdx = -1;
     if (!overflow) {
-      for (var i = 0; i < defs.length; i++) {
-        if (nf430LinearBroadcaster(u, defs[i])) { broadcaster = defs[i]; break; }
-      }
+      bIdx = nf430ListedIdx(defs, u);
+      if (bIdx >= 0) broadcaster = defs[bIdx];
     }
     if (nf430Conflict(kind, u, catTxt, !!broadcaster)) return;
     var specific = nf430EventSpecific(e, q, u);
-    if (overflow && !specific) return;
-    if (!broadcaster && !specific) return;
-    var s = 0, why = [];
-    if (specific) { s += specific.s; why = why.concat(specific.why); }
-    if (broadcaster) {
-      s += specific ? 16 : 48;
-      why.push(broadcaster.key);
-      var num = u.match(/\b(?:TSN|RDS)\s*([1-5])\b/);
-      if (num) s += (6 - (+num[1])) * 0.3;
+    /* Overflow / PPV slot whose name lacks the event can still be confirmed by its current guide listing */
+    var epgSpecific = null;
+    if (!specific && (overflow || nf430SlotChannel(ch))) {
+      var gt = nf430EpgRealTitle(ch);
+      if (gt) { try { epgSpecific = nf430EventSpecific(e, q, gt.toUpperCase()); } catch (xG) { epgSpecific = null; } }
     }
-    if (typeof qualityBonus === "function") s += qualityBonus(ch);
+    if (overflow && !specific && !epgSpecific) return;
+    if (!broadcaster && !specific && epgSpecific) specific = epgSpecific;
+    if (!broadcaster && !specific) return;
+
+    /* Always-on linear CA/US HD broadcasters outrank overflow/PPV slots (which are often empty when not live) */
+    var s = 0, why = [];
+    if (broadcaster) {
+      s += 64 + nf430NetOrderBonus(defs, bIdx);
+      why.push(broadcaster.key);
+      if (specific) { s += 12; why = specific.why.concat(why); }
+      var num = u.match(/\b(?:TSN|RDS)\s*([1-5])\b/);
+      if (num) s += (6 - (+num[1])) * 0.4;
+    } else if (specific) {
+      /* Event-specific overflow slot: higher when event is actually live, lower before game time */
+      s += isLive ? Math.min(58, specific.s) : Math.min(44, specific.s - 12);
+      why = why.concat(specific.why);
+    }
+    s += nf430ReliabilityBonus(ch);
+    if (nf430EpgConfirms(ch, e, q)) { s += 40; why = ["guide: on now"].concat(why); m_epg = true; }
     seen[ch.id] = 1;
-    out.push({ ch: ch, s: s, why: why, kind: specific ? "event" : "broadcaster" });
+    var mm = { ch: nf430NormChan(ch), s: s, why: why, kind: broadcaster ? "broadcaster" : "event" };
+    if (m_epg) mm.epgOk = true;
+    m_epg = false;
+    out.push(mm);
+    nf430EpgWant(ch);
   });
+  /* NFL / football: if none of the listed broadcasters exists in the channel list, fall back to TSN (Canadian NFL carrier) */
+  if (kind === "football" && defs.length && !out.some(function (m) { return m.kind === "broadcaster"; })) {
+    var tsnDef = nf430NetDef("TSN");
+    CH.all.forEach(function (ch) {
+      if (!ch || seen[ch.id] || !nf430ChanAlive(ch)) return;
+      var u2 = String(ch.up || ch.n || "").toUpperCase();
+      if (nf430IsOverflow(u2) || !nf430LinearBroadcaster(u2, tsnDef)) return;
+      seen[ch.id] = 1;
+      out.push({ ch: nf430NormChan(ch), s: 40 + nf430ReliabilityBonus(ch), why: ["TSN", "fallback"], kind: "broadcaster" });
+      nf430EpgWant(ch);
+    });
+  }
+  out = nf430VetList(out, e, q);
   out.sort(function (a, b) { return b.s - a.s; });
   return out.slice(0, 12);
 }
@@ -1026,57 +1311,61 @@ if (typeof matchChannels === "function") {
     }
     var res = [];
     try { res = _matchChannels431(q) || []; } catch (e2) { res = []; }
-    return res.filter(function (m) { return !nf430LooksGenericOnly(m); });
+    return nf430VetList(res.filter(function (m) { return m && m.ch && nf430ChanAlive(m.ch) && !nf430LooksGenericOnly(m); }), ev, q);
   };
 }
 
 
-/* ---------- channel matching (dead channels filtered via chanOK) + activation ---------- */
+/* ---------- channel matching (dead-channel + session-fail cache safe) + activation ---------- */
 var _ev4Match430 = typeof ev4Match === "function" ? ev4Match : null;
 if (_ev4Match430) {
   ev4Match = function (e) {
     if (!e) return [];
-    if (e._m430 && e._mv430 === CH.all) return e._m430;
+    var dver = nf430DeadVer();
+    if (e._m430 && e._mv430 === CH.all && e._md430 === dver) return e._m430;
     var m = [], seen = {};
     if (e.chs && e.chs.length) {
       e.chs.forEach(function (ch) {
-        if (!ch || seen[ch.id]) return;
-        if (typeof chanOK === "function" && !chanOK(ch)) return;
-        seen[ch.id] = 1; m.push({ ch: ch, s: 10, why: ["direct"] });
+        if (!ch || seen[ch.id] || !nf430ChanAlive(ch)) return;
+        seen[ch.id] = 1;
+        var dmx = { ch: nf430NormChan(ch), s: 90 + nf430ReliabilityBonus(ch), why: ["direct"], kind: "event" };
+        if (nf430EpgConfirms(ch, e, e.q)) { dmx.s += 40; dmx.epgOk = true; dmx.why = ["guide: on now", "direct"]; }
+        m.push(dmx);
+        nf430EpgWant(ch);
       });
     }
-    if (CH.all && m.length < 5) {
+    m = nf430VetList(m, e, e.q);
+    if (CH.all && m.length < 10) {
       try {
-        var extra = nf430MatchEvent(e, e.q || (typeof gameQuery === "function" ? gameQuery(e) : null)).slice(0, 8);
+        var extra = nf430MatchEvent(e, e.q || (typeof gameQuery === "function" ? gameQuery(e) : null)).slice(0, 12);
         extra.forEach(function (x) {
-          if (!x || !x.ch || seen[x.ch.id]) return;
-          if (typeof chanOK === "function" && !chanOK(x.ch)) return;
+          if (!x || !x.ch || seen[x.ch.id] || !nf430ChanAlive(x.ch)) return;
           seen[x.ch.id] = 1; m.push(x);
         });
       } catch (x) {}
     }
+    m = nf430VetList(m, e, e.q);
+    m.sort(function (a, b) { return (b.s || 0) - (a.s || 0); });
     m = m.slice(0, 10);
-    if (CH.all) { e._m430 = m; e._mv430 = CH.all; }
+    if (CH.all) { e._m430 = m; e._mv430 = CH.all; e._md430 = dver; }
     return m;
   };
 }
 
 function nf430ActivateEvent(e, forceIdx) {
   var go = function () {
-    var m = ev4Match(e), items = m.map(function (x) { return x.ch; });
+    var m = ev4Match(e), items = m.map(function (x) { return nf430NormChan(x.ch); });
+    NF430.failHop = 0; NF430.triedIds = {};
     /* Explicit hotkey 1-3: tune directly */
     if (typeof forceIdx === "number" && forceIdx >= 0 && m.length) {
       var i = Math.min(forceIdx, m.length - 1);
       P.game = e; playItem(items[i], items, i); return;
     }
-    /* Explicit RIGHT key: open channel picker when feeds exist */
+    /* Explicit picker open */
     if (forceIdx === -1) { openPicker(e); return; }
-    /* OK button: if 1 working feed matches, tune immediately; if 2+ feeds match, open Quick Channel Picker */
+    /* OK button: if 1 working feed matches, tune immediately; if 2+ feeds match, open Watch / Pick Feed modal */
     if (m.length === 1) {
       P.game = e; playItem(items[0], items, 0); return;
-    }
-    if (m.length > 1) {
-      openPicker(e); return;
     }
     openPicker(e);
   };
@@ -1089,11 +1378,236 @@ if (typeof ev4Go === "function") {
   };
 }
 
+/* ---------- Automatic feed failover on live event playback failure ---------- */
+function nf430HandleFeedFailure() {
+  try {
+    if (typeof P === "undefined" || !P || !P.open || P.vod || !P.dead || !P.game || !P.list || P.list.length < 2) return false;
+    var cur = P.item;
+    if (cur && cur.id) {
+      NF430.badCh[cur.id] = Date.now();
+      NF430.badVer++;
+      NF430.triedIds[cur.id] = 1;
+    }
+    if (NF430.failHop >= 3) {
+      if (typeof osd === "function") osd("Feed unavailable", "\u25B2 \u25BC  try another feed      OK  retry      BACK  exit", true);
+      return false;
+    }
+    var n = P.list.length, nextIdx = -1;
+    for (var step = 1; step < n; step++) {
+      var candIdx = (P.idx + step) % n;
+      var cand = P.list[candIdx];
+      if (cand && cand.id && !NF430.triedIds[cand.id] && nf430ChanAlive(cand) && !nf430FeedInactive(cand, P.game)) { nextIdx = candIdx; break; }
+    }
+    if (nextIdx < 0) {
+      if (typeof osd === "function") osd("All matched feeds failed", "\u25B2 \u25BC  try again      BACK  pick another", true);
+      return false;
+    }
+    var nextCh = nf430NormChan(P.list[nextIdx]);
+    NF430.failHop++;
+    P.dead = false;
+    var msg = "Feed failed \u2013 switching to " + nextCh.n + " (" + (nextIdx + 1) + "/" + n + ")";
+    if (typeof toastSafe === "function") toastSafe(msg);
+    else if (typeof toast === "function") toast(msg);
+    playItem(nextCh, P.list, nextIdx);
+    if (typeof osd === "function") osd(msg, "\u25B2 \u25BC  switch feed      BACK  exit", false);
+    return true;
+  } catch (e) { return false; }
+}
+
+if (typeof pbTrouble === "function") {
+  var _pbTrouble430 = pbTrouble;
+  pbTrouble = function () {
+    var r = _pbTrouble430.apply(this, arguments);
+    try { if (typeof P !== "undefined" && P && P.dead && !P.vod && P.game) nf430HandleFeedFailure(); } catch (e) {}
+    return r;
+  };
+}
+
+/* ---------- Enhanced centered Watch / Pick Feed modal for Live & Upcoming ---------- */
+if (typeof renderPicker === "function") {
+  var _renderPicker430 = renderPicker;
+  renderPicker = function (list, err) {
+    var it = typeof PK !== "undefined" && PK ? PK.item : null;
+    if (!it || !(it.feed430 || it.cal430 || it.t === "event" || it.t === "game" || it.nets)) {
+      return _renderPicker430.apply(this, arguments);
+    }
+    var box = $("pick-inner");
+    if (!box) return _renderPicker430.apply(this, arguments);
+    box.textContent = ""; box.style.transform = "";
+    box.classList.add("nf430-pk");
+    var ln = PK.ln = LN(box, 540);
+    var cb = nf430CatBadge(it);
+    var live = typeof ev4Live === "function" ? ev4Live(it) : it.state === "in";
+
+    var kick = ce("div", "pk-kick nf430-pk-kick");
+    kick.appendChild(ce("span", "nf430-pill " + cb.cls, cb.txt));
+    if (live) kick.appendChild(ce("span", "nf430-live-badge", "\u25CF LIVE NOW"));
+    if (nf430Importance(it) >= 90) kick.appendChild(ce("span", "nf430-major", "\u2605 MAJOR"));
+    box.appendChild(kick);
+
+    box.appendChild(ce("div", "pk-title", it.home && it.away ? it.away.full + " at " + it.home.full : (it.title || it.n)));
+    var whenTxt = (live ? "On now" : (typeof fmtWhen === "function" ? fmtWhen(it.start) : "") + (typeof countdown === "function" && countdown(it.start) ? "  \u00B7  " + countdown(it.start) : ""))
+                + (it.nets && it.nets.length ? "   \u00B7   TV: " + it.nets.slice(0, 4).join(" \u00B7 ") : "");
+    box.appendChild(ce("div", "pk-when", whenTxt));
+
+    if (!list) {
+      box.appendChild(ce("div", "pk-note", err || "Finding working feeds\u2026"));
+      var b0 = ce("div", "btn", "\u2190 Back"); b0._act = closePicker;
+      var l0 = ce("div", "s-line"); l0.appendChild(b0); box.appendChild(l0); lnAdd(ln, l0, [b0]); lnFocus(ln);
+      return;
+    }
+
+    box.appendChild(ce("div", "pk-note", list.length
+      ? "Ranked by reliability (CA/US HD linear feeds first). Press OK to watch; \u25B2 \u25BC flips feeds while watching."
+      : (err || nf430NoFeedText(it))));
+
+    var items = list.map(function (m) { return nf430NormChan(m.ch); });
+    list.slice(0, 12).forEach(function (m, i) {
+      var c = typeof chanCat === "function" ? chanCat(m.ch) : null;
+      var l = ce("div", "s-line"), b = ce("div", "pk-ch nf430-pk-ch");
+      b.appendChild(ce("div", "nf430-pk-rank" + (i === 0 ? " best" : ""), String(i + 1)));
+      if (typeof logoImg === "function" && typeof logoFor === "function") {
+        b.appendChild(logoImg(logoFor(m.ch) || m.ch.ic, "pk-ic" + (logoFor(m.ch) ? " lp" : "")));
+      }
+      var tx = ce("div", "pk-tx");
+      tx.appendChild(ce("div", "pk-n", m.ch.n));
+      tx.appendChild(ce("div", "pk-c", (c ? c.title : "Live TV") + (m.why && m.why.length ? "  \u00B7  " + m.why.slice(0, 3).join(", ") : "")));
+      var epgNow = "";
+      try { epgNow = nf430EpgRealTitle(m.ch); nf430EpgWant(m.ch); } catch (xE) { epgNow = ""; }
+      if (epgNow) {
+        var snip = epgNow.length > 58 ? epgNow.slice(0, 56).replace(/\s+\S*$/, "") + "\u2026" : epgNow;
+        var epgEl = ce("div", "pk-c nf430-pk-epg" + (m.epgOk ? " ok" : ""), "Now: " + snip);
+        epgEl.style.color = m.epgOk ? "#7CFC9A" : "#cfd6e4";
+        epgEl.style.fontSize = "15px";
+        tx.appendChild(epgEl);
+      }
+      b.appendChild(tx);
+
+      var badges = ce("div", "nf430-pk-badges");
+      nf430PickerBadges(m).forEach(function (bg) {
+        badges.appendChild(ce("span", "nf430-fbadge " + bg.cls, bg.txt));
+      });
+      if (i === 0) badges.appendChild(ce("span", "pk-best", "BEST"));
+      b.appendChild(badges);
+
+      b._act = function () {
+        closePicker(true);
+        NF430.failHop = 0; NF430.triedIds = {};
+        P.game = it;
+        playItem(items[i], items, i);
+      };
+      l.appendChild(b); box.appendChild(l); lnAdd(ln, l, [b]);
+    });
+
+    var bl = ce("div", "s-line"), bits = [];
+    var bb = ce("div", "btn", "\u2190 Back"); bb._act = closePicker; bl.appendChild(bb); bits.push(bb);
+    box.appendChild(bl); lnAdd(ln, bl, bits);
+    lnFocus(ln);
+  };
+}
+
+/* ---------- 2-Column Grid Layout & D-pad Navigation Helpers (pure, tested) ---------- */
+function nf430VisualRows(rows) {
+  var out = [];
+  if (!rows || !rows.length) return out;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (!r) continue;
+    if (r.hdr) {
+      out.push({ type: "hdr", rowIdx: i, title: r.title, tag: r.tag });
+    } else if (r.jumpAll) {
+      out.push({ type: "full", idxs: [i] });
+    } else if (r.ev4) {
+      var prev = out[out.length - 1];
+      if (prev && prev.type === "pair" && prev.idxs.length < NF430_COLS) prev.idxs.push(i);
+      else out.push({ type: "pair", idxs: [i] });
+    }
+  }
+  return out;
+}
+
+function nf430FindCardPos(vrows, ci) {
+  for (var vr = 0; vr < vrows.length; vr++) {
+    var v = vrows[vr];
+    if (!v.idxs) continue;
+    var c = v.idxs.indexOf(ci);
+    if (c >= 0) return { vr: vr, col: c };
+  }
+  return { vr: -1, col: 0 };
+}
+
+/* Returns next LG.ci index, or: -1 (no move), -2 (exit to left rail 'g'), -3 (move up to filter pills 'f') */
+function nf430GridMove(rows, ci, dir) {
+  var vrows = nf430VisualRows(rows);
+  var pos = nf430FindCardPos(vrows, ci);
+  if (pos.vr < 0) return dir === "left" ? -2 : (dir === "up" ? -3 : -1);
+  var cur = vrows[pos.vr];
+
+  if (dir === "right") {
+    if (cur.idxs.length > pos.col + 1) return cur.idxs[pos.col + 1];
+    return -1;
+  }
+  if (dir === "left") {
+    if (pos.col > 0) return cur.idxs[pos.col - 1];
+    return -2;
+  }
+  if (dir === "up") {
+    for (var u = pos.vr - 1; u >= 0; u--) {
+      if (vrows[u].idxs && vrows[u].idxs.length) {
+        return vrows[u].idxs[Math.min(pos.col, vrows[u].idxs.length - 1)];
+      }
+    }
+    return -3;
+  }
+  if (dir === "down") {
+    for (var d = pos.vr + 1; d < vrows.length; d++) {
+      if (vrows[d].idxs && vrows[d].idxs.length) {
+        return vrows[d].idxs[Math.min(pos.col, vrows[d].idxs.length - 1)];
+      }
+    }
+    return -1;
+  }
+  return -1;
+}
+
+function nf430VisualHeight(v) {
+  if (v.type === "hdr") return 38;
+  if (v.type === "full") return 96;
+  return 174;
+}
+
+function nf430GridWindow(vrows, focusVr, curTop, maxH) {
+  maxH = maxH || 744;
+  if (!vrows.length) return { start: 0, end: 0 };
+  var top = Math.max(0, Math.min(curTop || 0, vrows.length - 1));
+  if (focusVr >= 0) {
+    /* Include immediately preceding section header when focusing the first row of a section */
+    var wantTop = (focusVr > 0 && vrows[focusVr - 1].type === "hdr") ? focusVr - 1 : focusVr;
+    if (wantTop < top) top = wantTop;
+    /* Advance top until focusVr fits within maxH */
+    while (top < focusVr) {
+      var h = 0;
+      for (var i = top; i <= focusVr; i++) h += nf430VisualHeight(vrows[i]);
+      if (h <= maxH) break;
+      top++;
+    }
+  }
+  var used = 0, end = top;
+  while (end < vrows.length) {
+    var vh = nf430VisualHeight(vrows[end]);
+    if (end > top && used + vh > maxH) break;
+    used += vh;
+    end++;
+  }
+  return { start: top, end: end };
+}
+
 /* ---------- UI hooks into livetv418.js & events420.js ---------- */
 function nf430SelectTab(fi) {
   fi = Math.max(0, Math.min(NF430_TABS.length - 1, fi));
   NF430.fi = fi;
   NF430.tab = NF430_TABS[fi].id;
+  NF430.vtop = 0;
   if (typeof LG !== "undefined" && LG.gid === "up420") {
     var all = nf430AllEvents();
     LG.rows = nf430RowsForTab(NF430.tab, all);
@@ -1115,7 +1629,7 @@ function nf430JumpAllChannels() {
 }
 
 function nf430ChanLabel(e) {
-  if (e.nets && e.nets.length) return e.nets.slice(0, 3).join(", ");
+  if (e.nets && e.nets.length) return e.nets.slice(0, 3).join(" \u00B7 ");
   if (typeof CH !== "undefined" && CH.all) {
     var m = ev4Match(e);
     if (m.length) return m[0].ch.n + (m.length > 1 ? " (+" + (m.length - 1) + ")" : "");
@@ -1124,8 +1638,8 @@ function nf430ChanLabel(e) {
 }
 function nf430NoFeedText(e) {
   var nets = (e && e.nets) || [];
-  if (nets.length) return "No exact feed yet — check " + nets.slice(0, 3).join(", ");
-  return "No exact feed yet";
+  if (nets.length) return "No working feed yet \u2014 check " + nets.slice(0, 3).join(", ");
+  return "No working feed yet";
 }
 
 function nf430TimePill(e, now) {
@@ -1137,6 +1651,48 @@ function nf430TimePill(e, now) {
   return { top: fmtClock(e.start), sub: fmtDay(e.start), live: false };
 }
 
+function nf430CardTimeText(e, now) {
+  var tp = nf430TimePill(e, now);
+  if (tp.live) return "\u25CF LIVE" + (tp.sub && tp.sub !== "ON NOW" ? " \u00B7 " + tp.sub : "");
+  if (e.timeTba) return tp.top + " \u00B7 TBA";
+  if (tp.sub === "Today") return "Today \u00B7 " + tp.top;
+  if (/^In /.test(tp.sub)) return tp.sub + " \u00B7 " + tp.top;
+  return tp.sub + " \u00B7 " + tp.top;
+}
+
+function nf430CardEl(e, focused, selected) {
+  var tp = nf430TimePill(e), cb = nf430CatBadge(e), imp = nf430Importance(e);
+  var card = ce("div", "nf430-card" + (focused ? " f" : "") + (selected ? " sel" : "") + (tp.live ? " live" : ""));
+
+  /* Top row: Time/Live badge + Category pill + Gold MAJOR pill */
+  var top = ce("div", "nf430-ctop");
+  top.appendChild(ce("span", "nf430-ctime" + (tp.live ? " live" : ""), nf430CardTimeText(e)));
+  top.appendChild(ce("span", "nf430-pill " + cb.cls, cb.txt));
+  if (imp >= 90) top.appendChild(ce("span", "nf430-major", "\u2605 MAJOR"));
+  card.appendChild(top);
+
+  /* Middle: Crisp event title */
+  card.appendChild(ce("div", "nf430-ctitle", e.title));
+
+  /* Bottom row: Broadcast networks + Top matched working feed */
+  var bot = ce("div", "nf430-cbot");
+  var nets = (e.nets || []).slice(0, 3).join(" \u00B7 ");
+  bot.appendChild(ce("span", "nf430-cnets", nets || e.head || ""));
+
+  var m = [];
+  try { if (typeof CH !== "undefined" && CH.all) m = ev4Match(e) || []; } catch (xM) { m = []; }
+  if (m.length) {
+    var feedTxt = "\u25B6 " + m[0].ch.n + (m.length > 1 ? " (+" + (m.length - 1) + ")" : "");
+    bot.appendChild(ce("span", "nf430-cfeed ok", feedTxt));
+  } else if (typeof CH !== "undefined" && !CH.all) {
+    bot.appendChild(ce("span", "nf430-cfeed", "Checking feeds\u2026"));
+  } else {
+    bot.appendChild(ce("span", "nf430-cfeed none", "No feed yet"));
+  }
+  card.appendChild(bot);
+  return card;
+}
+
 /* Hook lgBuildGroups: rename up420 to "★ Live & Upcoming" and remove redundant old "events" tile */
 if (typeof lgBuildGroups === "function") {
   var _lgBuildGroups430 = lgBuildGroups;
@@ -1145,7 +1701,7 @@ if (typeof lgBuildGroups === "function") {
     LG.groups = LG.groups.filter(function (g) { return g.id !== "events"; });
     var all = nf430AllEvents();
     var lvN = all.filter(function (e) { return ev4Live(e); }).length;
-    var sub = lvN ? (lvN + " live \u00B7 " + all.length + " events") : (all.length ? all.length + " events" : "major events");
+    var sub = lvN ? (lvN + " live") : (all.length ? String(all.length) : "");
     var up = null;
     LG.groups.forEach(function (g) { if (g.id === "up420") up = g; });
     if (up) { up.n = "\u2605 Live & Upcoming"; up.sub = sub; }
@@ -1161,13 +1717,14 @@ if (typeof lgLoadGroup === "function") {
     if (g && g.id === "up420") {
       if (typeof ev4Load === "function") ev4Load();
       try { nf430FeedRefresh(false); } catch (eF) {}
+      NF430.vtop = 0;
       return Promise.resolve(nf430RowsForTab(NF430.tab, nf430AllEvents()));
     }
     return _lgLoadGroup430.apply(this, arguments);
   };
 }
 
-/* Hook lgRowEl: rich event card metadata + All Channels jump row */
+/* Hook lgRowEl: All Channels jump row + fallback for any single-row caller */
 if (typeof lgRowEl === "function") {
   var _lgRowEl430 = lgRowEl;
   lgRowEl = function (r, focused, cur) {
@@ -1181,27 +1738,11 @@ if (typeof lgRowEl === "function") {
       return jr;
     }
     if (!r || !r.ev4) return _lgRowEl430.apply(this, arguments);
-    var e = r.ev4, tp = nf430TimePill(e), cb = nf430CatBadge(e);
-    var row = ce("div", "lg-row ev4 nf430-ev" + (focused ? " f" : "") + (tp.live ? " live" : ""));
-    var bd = ce("div", "ev4-b nf430-b" + (tp.live ? " live" : ""));
-    bd.appendChild(ce("div", "ev4-bt", tp.top));
-    bd.appendChild(ce("div", "ev4-bs", tp.sub));
-    row.appendChild(bd);
-    var m = ce("div", "lg-m");
-    m.appendChild(ce("div", "lg-name", e.title));
-    var meta = ce("div", "nf430-meta");
-    meta.appendChild(ce("span", "nf430-pill " + cb.cls, cb.txt));
-    var chLbl = nf430ChanLabel(e);
-    if (chLbl) meta.appendChild(ce("span", "nf430-ch", chLbl));
-    else if (e.head) meta.appendChild(ce("span", "nf430-sub", e.head));
-    m.appendChild(meta);
-    row.appendChild(m);
-    if (nf430Importance(e) >= 90) { row.appendChild(ce("div", "ev4-star", "\u2605")); row.appendChild(ce("span", "nf430-major", "MAJOR")); }
-    return row;
+    return nf430CardEl(r.ev4, focused, false);
   };
 }
 
-/* Hook lgDrawChans: render top filter bar + 7 windowed rows for up420 */
+/* Hook lgDrawChans: render 2-zone full-width header, live-updating filter pills, and 2-column card grid */
 if (typeof lgDrawChans === "function") {
   var _lgDrawChans430 = lgDrawChans;
   lgDrawChans = function () {
@@ -1214,15 +1755,17 @@ if (typeof lgDrawChans === "function") {
     var all = nf430AllEvents();
     var liveCount = all.filter(function (e) { return ev4Live(e); }).length;
 
-    /* Header */
+    /* Activate 2-zone full-width mode (hides 3rd preview column .lg-p) */
     try { if (LG.el && LG.el.classList) LG.el.classList.add("nf430-live"); } catch (eC) {}
+
+    /* Header */
     var hd = ce("div", "lg-h nf430-h");
     hd.appendChild(ce("span", "nf430-title", "Live & Upcoming"));
     var upCount = all.filter(function (e) { return !ev4Live(e); }).length;
-    hd.appendChild(ce("span", "lg-cnt nf430-cnt", liveCount + " live · " + upCount + " upcoming"));
+    hd.appendChild(ce("span", "lg-cnt nf430-cnt", liveCount + " live \u00B7 " + upCount + " upcoming"));
     box.appendChild(hd);
 
-    /* Top Filter Bar */
+    /* Top Filter Pills (live-update on LEFT/RIGHT) */
     var bar = ce("div", "nf430-bar" + (V.zone === "lg" && LG.col === "f" ? " focus" : ""));
     NF430_TABS.forEach(function (t, i) {
       var active = i === NF430.fi;
@@ -1236,98 +1779,79 @@ if (typeof lgDrawChans === "function") {
 
     if (LG.loading) { box.appendChild(ce("div", "lg-empty", "Loading events\u2026")); return; }
     if (!LG.rows.length) {
-      var msg = NF430.tab === "live" ? "No major events live right now \u2013 try Major Events or Coming Up"
+      var msg = NF430.tab === "live" ? "No major events live right now \u2013 switch to Top Events or Tonight"
               : EV4.run ? "Finding live & upcoming events\u2026"
               : "No events in this tab right now";
       box.appendChild(ce("div", "lg-empty", msg));
       return;
     }
 
-    var n = LG.rows.length;
-    LG.top = lgWindow(n, LG.ci, NF430_ROWS, LG.top);
-    for (var i = LG.top; i < Math.min(n, LG.top + NF430_ROWS); i++) {
-      var r = LG.rows[i], focRow = i === LG.ci && V.zone === "lg" && LG.col === "c";
-      var rowEl = lgRowEl(r, focRow, false);
-      if (i === LG.ci && LG.col === "c") rowEl.classList.add("sel");
-      box.appendChild(rowEl);
+    var vrows = nf430VisualRows(LG.rows);
+    var pos = nf430FindCardPos(vrows, LG.ci);
+    var win = nf430GridWindow(vrows, pos.vr, NF430.vtop, 744);
+    NF430.vtop = win.start;
+
+    var grid = ce("div", "nf430-grid");
+    for (var vi = win.start; vi < win.end; vi++) {
+      var vr = vrows[vi];
+      if (vr.type === "hdr") {
+        var sec = ce("div", "lg-sec nf430-sec");
+        sec.appendChild(ce("span", "", vr.title));
+        if (vr.tag) sec.appendChild(ce("span", "lg-tag", vr.tag));
+        grid.appendChild(sec);
+      } else if (vr.type === "full") {
+        var rIdx = vr.idxs[0];
+        var focF = rIdx === LG.ci && V.zone === "lg" && LG.col === "c";
+        grid.appendChild(lgRowEl(LG.rows[rIdx], focF, false));
+      } else if (vr.type === "pair") {
+        var rowDiv = ce("div", "nf430-grid-row");
+        vr.idxs.forEach(function (idx) {
+          var r = LG.rows[idx];
+          var focC = idx === LG.ci && V.zone === "lg" && LG.col === "c";
+          var selC = idx === LG.ci && LG.col === "c";
+          rowDiv.appendChild(nf430CardEl(r.ev4, focC, selC));
+        });
+        grid.appendChild(rowDiv);
+      }
     }
-    if (LG.top > 0) box.appendChild(ce("div", "lg-more up nf430-up", "\u25B2"));
-    if (LG.top + NF430_ROWS < n) box.appendChild(ce("div", "lg-more dn", "\u25BC"));
+    box.appendChild(grid);
+
+    if (win.start > 0) box.appendChild(ce("div", "lg-more up nf430-up", "\u25B2"));
+    if (win.end < vrows.length) box.appendChild(ce("div", "lg-more dn", "\u25BC"));
+
+    /* Ensure channel index loads in background so working feed pills populate automatically */
+    if (typeof CH !== "undefined" && !CH.all && typeof EV4 !== "undefined" && !EV4.wait) {
+      EV4.wait = 1;
+      ensureIndex().then(function () { EV4.wait = 0; if (lgShown() && LG.gid === "up420") lgDrawChans(); }, function () { EV4.wait = 0; });
+    }
   };
 }
 
-/* Hook lgPreview: compact detail pane, no bulky icon tile */
+/* Hook lgPreview: no 3rd column needed for up420 (2-zone layout) */
 if (typeof lgPreview === "function") {
   var _lgPreview430 = lgPreview;
   lgPreview = function () {
-    var r = lgFocusRow();
-    if (!r || !r.ev4 || (typeof LG !== "undefined" && LG.gid !== "up420")) {
-      if (r && r.jumpAll) {
-        var jb = lgQ("lg-p"); jb.textContent = ""; jb.className = "lg-p ev4p nf430-pv";
-        jb.appendChild(ce("div", "ev4p-title", "Full Live TV Guide"));
-        jb.appendChild(ce("div", "lgp-time", "Browse every channel by category"));
-        jb.appendChild(ce("div", "lgp-hint", "OK  open All Channels"));
-        return;
-      }
-      return _lgPreview430.apply(this, arguments);
+    if (typeof LG !== "undefined" && LG.gid === "up420") {
+      var box = lgQ("lg-p");
+      if (box) { box.textContent = ""; box.className = "lg-p empty"; }
+      return;
     }
-    var box = lgQ("lg-p"), e = r.ev4, live = ev4Live(e);
-    box.textContent = "";
-    box.className = "lg-p ev4p nf430-pv";
-    var cb = nf430CatBadge(e);
-    var kick = ce("div", "nf430-pv-kicker");
-    if (live) kick.appendChild(ce("span", "nf430-pv-live", "LIVE"));
-    else kick.appendChild(ce("span", "nf430-pv-cd", typeof countdown === "function" ? countdown(e.start) : ""));
-    kick.appendChild(ce("span", "nf430-pill " + cb.cls, cb.txt));
-    if (nf430Importance(e) >= 90) kick.appendChild(ce("span", "nf430-major", "MAJOR"));
-    box.appendChild(kick);
-    box.appendChild(ce("div", "nf430-pv-title", e.title));
-    var when = live ? "On now" : ((typeof fmtWhen === "function" ? fmtWhen(e.start) : ""));
-    box.appendChild(ce("div", "nf430-pv-when", when));
-    var nets = e.nets || [];
-    if (nets.length) {
-      box.appendChild(ce("div", "nf430-pv-lab", "BROADCAST"));
-      var nb = ce("div", "nf430-nets");
-      nets.slice(0, 4).forEach(function (n) { nb.appendChild(ce("span", "nf430-net", n)); });
-      box.appendChild(nb);
-    }
-    var summary = e.head || e.info || "";
-    if (summary) box.appendChild(ce("div", "nf430-pv-sum", summary));
-    box.appendChild(ce("div", "nf430-pv-lab", "WATCH ON"));
-    var m = [];
-    try { m = ev4Match(e) || []; } catch (xM) { m = []; }
-    if (typeof CH !== "undefined" && !CH.all) box.appendChild(ce("div", "nf430-pv-none", "Loading channels\u2026"));
-    else if (!m.length) box.appendChild(ce("div", "nf430-pv-none", nf430NoFeedText(e)));
-    else m.slice(0, 4).forEach(function (x, i) {
-      var line = ce("div", "nf430-pv-ch" + (i === 0 ? " best" : ""));
-      line.appendChild(ce("span", "nf430-pv-n", String(i + 1)));
-      var tx = ce("div", "nf430-pv-tx");
-      tx.appendChild(ce("div", "nf430-pv-cn", x.ch.n));
-      tx.appendChild(ce("div", "nf430-pv-why", x.kind === "event" || (x.why && x.why.indexOf("event feed") >= 0) ? "Event feed" : (x.why && x.why.length ? "Broadcaster \u00B7 " + x.why[x.why.length - 1] : "Matched feed")));
-      line.appendChild(tx);
-      line.appendChild(ce("span", "nf430-pv-key", i < 3 ? String(i + 1) : ""));
-      box.appendChild(line);
-    });
-    box.appendChild(ce("div", "lgp-hint", m.length > 1 ? "OK  pick channel    1-" + Math.min(3, m.length) + "  quick tune" : m.length === 1 ? "OK  watch" : "OK  find channels"));
-    if (typeof CH !== "undefined" && !CH.all && typeof EV4 !== "undefined" && !EV4.wait) {
-      EV4.wait = 1;
-      ensureIndex().then(function () { EV4.wait = 0; if (lgShown() && lgFocusRow() === r) lgPreview(); }, function () { EV4.wait = 0; });
-    }
+    return _lgPreview430.apply(this, arguments);
   };
 }
 
-/* Hook lgHint: show clear remote guide for filter bar & event list */
+/* Hook lgHint: crisp 2-zone remote guide */
 if (typeof lgHint === "function") {
   var _lgHint430 = lgHint;
   lgHint = function () {
     if (V.zone === "lg" && LG.gid === "up420") {
       var h = lgQ("lg-hint");
       if (LG.col === "f") {
-        h.textContent = "\u25C0 \u25B6  switch tab      \u25BC / OK  browse events      \u25B2  top bar      BACK  categories";
+        h.textContent = "\u25C0 \u25B6  switch filter      \u25BC / OK  browse cards      \u25B2  top bar      BACK  categories";
         return;
       }
       if (LG.col === "c") {
-        h.textContent = "\u25B2 \u25BC  move (\u25B2 top = tabs)      OK  watch / pick feed      \u25B6  feeds      \u25C0 / BACK  categories";
+        h.textContent = "\u25B2 \u25BC \u25C0 \u25B6  move (\u25B2 top = filters, \u25C0 left = categories)      OK  watch / pick feed      BACK  categories";
         return;
       }
     }
@@ -1335,7 +1859,7 @@ if (typeof lgHint === "function") {
   };
 }
 
-/* Hook lgKey: crisp D-pad navigation across g <-> f <-> c */
+/* Hook lgKey: dead-simple 2-zone D-pad navigation across g <-> f <-> 2-col grid (c) */
 if (typeof lgKey === "function") {
   var _lgKey430 = lgKey;
   lgKey = function (k) {
@@ -1374,25 +1898,15 @@ if (typeof lgKey === "function") {
     }
 
     if (LG.col === "c") {
-      if (k === "up") {
-        var u = lgNextFocus(LG.rows, LG.ci, -1);
-        if (u >= 0) { LG.ci = u; lgDrawChans(); lgPreview(); }
-        else { LG.col = "f"; LG.top = 0; lgDrawChans(); lgHint(); }
+      if (k === "up" || k === "down" || k === "left" || k === "right") {
+        var nxt = nf430GridMove(LG.rows, LG.ci, k);
+        if (nxt >= 0) { LG.ci = nxt; lgDrawChans(); lgHint(); return; }
+        if (nxt === -2) { LG.col = "g"; lgDrawGroups(); lgDrawChans(); lgHint(); return; }
+        if (nxt === -3) { LG.col = "f"; NF430.vtop = 0; lgDrawChans(); lgHint(); return; }
         return;
       }
-      if (k === "down") {
-        var dn = lgNextFocus(LG.rows, LG.ci, 1);
-        if (dn >= 0) { LG.ci = dn; lgDrawChans(); lgPreview(); }
-        return;
-      }
-      if (k === "left" || k === "back") {
+      if (k === "back") {
         LG.col = "g"; lgDrawGroups(); lgDrawChans(); lgHint(); return;
-      }
-      if (k === "right") {
-        var rr = LG.rows[LG.ci];
-        if (rr && rr.ev4) { nf430ActivateEvent(rr.ev4, -1); return; }
-        if (rr && rr.jumpAll) { nf430JumpAllChannels(); return; }
-        return;
       }
       if (k === "enter") {
         var r = LG.rows[LG.ci];

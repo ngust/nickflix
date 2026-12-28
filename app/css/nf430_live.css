@@ -1,35 +1,45 @@
-/* NickFlix Live & Upcoming - single-line header, dedicated tabs, wider list, compact preview.
-   No backdrop-filter: Tizen WebKit stays snappy. */
+/* NickFlix 4.31.1 Live & Upcoming - Clean 2-zone full-width 2-column card grid + enhanced Feed Picker.
+   Zero backdrop-filter: Tizen WebKit stays snappy. */
 
-#lg.nf430-live .lg-g{width:332px}
-#lg.nf430-live .lg-c{left:424px;width:1048px}
-#lg.nf430-live .lg-p{left:1492px;width:356px;padding:22px 22px 64px;border-radius:18px}
+/* 2-Zone Simplicity: hide cramped 3rd preview column and expand main canvas to 1424px */
+#lg.nf430-live .lg-g{width:368px}
+#lg.nf430-live .lg-grow{padding:0 18px}
+#lg.nf430-live .lg-gn{font:700 25px/1.1 sans-serif}
+#lg.nf430-live .lg-gs{font:600 16px/1 sans-serif;margin-left:10px}
+#lg.nf430-live .lg-c{left:468px;width:1380px}
+#lg.nf430-live .lg-p{display:none}
 
+/* Header */
 #lg .nf430-h{display:flex;align-items:center;justify-content:space-between;gap:18px;height:44px;margin:2px 0 10px;white-space:nowrap;overflow:hidden}
-#lg .nf430-title{flex:none;white-space:nowrap;font:800 34px/1 sans-serif;color:#fff}
+#lg .nf430-title{flex:none;white-space:nowrap;font:800 36px/1 sans-serif;color:#fff;letter-spacing:-.3px}
 #lg .nf430-cnt{flex:none;margin-left:auto;white-space:nowrap;font:600 20px/1 sans-serif;color:#9a9aa4}
 
-#lg .nf430-bar{display:flex;align-items:stretch;gap:10px;margin:0 0 12px;padding:0;width:100%}
-#lg .nf430-tab{flex:1 1 0;display:flex;align-items:center;justify-content:center;gap:8px;height:48px;padding:0 10px;border-radius:12px;background:rgba(255,255,255,.07);border:2px solid transparent;color:#c8c8d0;font:700 20px/1 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+/* Horizontal Filter Pills (live-updating on LEFT/RIGHT) */
+#lg .nf430-bar{display:flex;align-items:stretch;gap:12px;margin:0 0 14px;padding:0;width:100%}
+#lg .nf430-tab{flex:1 1 0;display:flex;align-items:center;justify-content:center;gap:8px;height:48px;padding:0 12px;border-radius:12px;background:rgba(255,255,255,.07);border:3px solid transparent;color:#c8c8d0;font:700 21px/1 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
 #lg .nf430-tab.sel{background:rgba(255,212,0,.16);border-color:rgba(255,212,0,.55);color:#fff}
 #lg .nf430-tab.f{background:#FFD400;border-color:#FFD400;color:#111}
 #lg .nf430-live-n{display:inline-block;min-width:24px;height:24px;padding:0 7px;border-radius:12px;background:#e50914;color:#fff;font:800 14px/24px sans-serif;text-align:center}
 #lg .nf430-tab.f .nf430-live-n{background:#111;color:#FFD400}
 
-#lg.nf430-live .lg-sec{height:36px;padding:8px 6px 0;font:800 16px/1 sans-serif;letter-spacing:1.6px;color:#FFD400}
-#lg.nf430-live .lg-tag{font:700 13px/1 sans-serif;letter-spacing:.6px}
+/* Section Headers */
+#lg.nf430-live .nf430-sec{height:38px;padding:8px 4px 0;font:800 17px/1 sans-serif;letter-spacing:1.8px;color:#FFD400;box-sizing:border-box}
+#lg.nf430-live .lg-tag{font:700 13px/1 sans-serif;letter-spacing:.6px;color:#a0a0aa;border-color:rgba(255,255,255,.2)}
 
-#lg .nf430-ev{height:86px;padding:0 16px}
-#lg .nf430-b{width:118px;height:62px;margin-right:16px;padding:4px 6px;border-radius:10px}
-#lg .nf430-b .ev4-bt{font:800 22px/1.05 sans-serif}
-#lg .nf430-b .ev4-bs{font:600 15px/1.1 sans-serif}
-#lg .nf430-b.live{background:#e50914;color:#fff}
-#lg .nf430-b.live .ev4-bs{color:rgba(255,255,255,.9)}
-#lg .nf430-ev .lg-name{font:700 26px/1.15 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 2-Column Card Grid */
+#lg .nf430-grid{display:flex;flex-direction:column;width:100%}
+#lg .nf430-grid-row{display:flex;gap:20px;margin-bottom:14px;width:100%}
+#lg .nf430-card{flex:0 0 680px;width:680px;height:164px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding:14px 20px;border-radius:16px;background:rgba(255,255,255,.055);border:4px solid rgba(255,255,255,.07);overflow:hidden}
+#lg .nf430-card.live{background:rgba(229,9,20,.09);border-color:rgba(229,9,20,.32)}
+#lg .nf430-card.sel{background:rgba(255,255,255,.10)}
+#lg .nf430-card.f{border-color:#FFD400;background:rgba(255,212,0,.15)}
 
-#lg .nf430-meta{display:flex;align-items:center;gap:10px;margin-top:6px;min-width:0;overflow:hidden}
-#lg .nf430-pill{flex:none;display:inline-block;padding:3px 8px;border-radius:6px;font:800 13px/1.2 sans-serif;letter-spacing:.3px;background:rgba(255,255,255,.12);color:#e4e4ec;white-space:nowrap}
-#lg .nf430-pill.combat{background:rgba(229,9,20,.26);color:#ff9aa0}
+/* Card Top Row: Time/Live badge + Sport/Category pill + Gold MAJOR pill */
+#lg .nf430-ctop{display:flex;align-items:center;gap:10px;min-width:0}
+#lg .nf430-ctime{flex:none;display:inline-block;padding:5px 11px;border-radius:7px;background:rgba(255,255,255,.12);color:#f0f0f6;font:800 16px/1.1 sans-serif;white-space:nowrap}
+#lg .nf430-ctime.live{background:#e50914;color:#fff;letter-spacing:.6px}
+#lg .nf430-pill{flex:none;display:inline-block;padding:4px 10px;border-radius:7px;font:800 14px/1.15 sans-serif;letter-spacing:.3px;background:rgba(255,255,255,.11);color:#e4e4ec;white-space:nowrap}
+#lg .nf430-pill.combat{background:rgba(229,9,20,.28);color:#ffa4aa}
 #lg .nf430-pill.olympics{background:rgba(56,189,248,.24);color:#9be7ff}
 #lg .nf430-pill.holiday{background:rgba(255,212,0,.24);color:#ffe875}
 #lg .nf430-pill.award{background:rgba(192,132,252,.26);color:#e2c3ff}
@@ -38,35 +48,38 @@
 #lg .nf430-pill.racquet{background:rgba(163,230,53,.20);color:#d9f99d}
 #lg .nf430-pill.music{background:rgba(244,114,182,.24);color:#fbcfe8}
 #lg .nf430-pill.space{background:rgba(129,140,248,.26);color:#c7d2fe}
-#lg .nf430-ev.f .nf430-pill{background:rgba(255,255,255,.14);color:#fff}
+#lg .nf430-card.f .nf430-pill{background:rgba(255,255,255,.16);color:#fff}
 
-#lg .nf430-ch,#lg .nf430-sub{flex:1;min-width:0;font:600 17px/1.2 sans-serif;color:#b0b0ba;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#lg .nf430-ev.f .nf430-ch,#lg .nf430-ev.f .nf430-sub{color:#f2f2f6}
+#lg .nf430-major,.nf430-pk .nf430-major{flex:none;margin-left:auto;padding:4px 9px;border-radius:6px;background:rgba(255,212,0,.16);border:1px solid rgba(255,212,0,.75);color:#FFD400;font:800 13px/1 sans-serif;letter-spacing:.9px;white-space:nowrap}
 
-#lg .nf430-major{flex:none;margin-left:8px;padding:3px 7px;border-radius:5px;border:1px solid rgba(255,212,0,.7);color:#FFD400;font:800 12px/1 sans-serif;letter-spacing:1px}
-#lg .nf430-ev.f .nf430-major{border-color:#FFD400;color:#FFD400}
-#lg .nf430-ev .ev4-star{margin-left:10px;font-size:24px}
+/* Card Title: Crisp, high contrast, wraps cleanly to 2 lines without mid-word truncation */
+#lg .nf430-ctitle{font:800 24px/1.22 sans-serif;color:#fff;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word;margin:2px 0}
 
+/* Card Footer: Broadcast networks + Matched Working Feed pill */
+#lg .nf430-cbot{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+#lg .nf430-cnets{flex:1 1 auto;min-width:0;font:700 16px/1.15 sans-serif;color:#a8a8b4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lg .nf430-card.f .nf430-cnets{color:#ececf4}
+#lg .nf430-cfeed{flex:none;max-width:340px;padding:5px 11px;border-radius:8px;font:800 15px/1.15 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:rgba(255,255,255,.08);color:#b0b0ba}
+#lg .nf430-cfeed.ok{background:rgba(52,211,153,.16);border:1px solid rgba(52,211,153,.45);color:#86efac}
+#lg .nf430-card.f .nf430-cfeed.ok{background:#FFD400;border-color:#FFD400;color:#111}
+#lg .nf430-cfeed.none{background:rgba(255,255,255,.05);color:#7e7e8a}
+
+/* Jump-to-All row & scroll indicators */
 #lg .nf430-jump{height:86px}
 #lg .nf430-jic{flex:none;width:118px;text-align:center;font-size:36px;line-height:1;margin-right:16px}
-#lg .nf430-up{top:112px}
+#lg .nf430-up{top:114px}
 
-#lg .nf430-pv .ev4p-top{display:none}
-#lg .nf430-pv-kicker{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 12px}
-#lg .nf430-pv-live{background:#e50914;color:#fff;font:800 14px/1 sans-serif;letter-spacing:1px;padding:5px 8px;border-radius:5px}
-#lg .nf430-pv-cd{background:#FFD400;color:#111;font:800 14px/1 sans-serif;padding:5px 8px;border-radius:5px}
-#lg .nf430-pv-title{font:800 28px/1.15 sans-serif;color:#fff;margin:0 0 8px;max-height:96px;overflow:hidden}
-#lg .nf430-pv-when{font:600 18px/1.3 sans-serif;color:#b8b8c2;margin:0 0 14px}
-#lg .nf430-pv-lab{font:800 13px/1 sans-serif;letter-spacing:1.6px;color:#FFD400;margin:12px 0 8px}
-#lg .nf430-nets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
-#lg .nf430-net{display:inline-block;padding:6px 10px;border-radius:8px;background:rgba(255,212,0,.14);border:1px solid rgba(255,212,0,.45);color:#fff;font:800 16px/1 sans-serif;white-space:nowrap}
-#lg .nf430-pv-sum{font:500 17px/1.35 sans-serif;color:#c8c8d0;max-height:48px;overflow:hidden;margin:4px 0 6px}
-#lg .nf430-pv-ch{display:flex;align-items:center;gap:10px;min-height:46px;margin:0 0 6px;padding:4px 0}
-#lg .nf430-pv-n{flex:none;width:28px;height:28px;border-radius:7px;background:rgba(255,255,255,.14);text-align:center;font:800 16px/28px sans-serif;color:#fff}
-#lg .nf430-pv-ch.best .nf430-pv-n{background:#FFD400;color:#111}
-#lg .nf430-pv-tx{flex:1;min-width:0}
-#lg .nf430-pv-cn{font:700 18px/1.15 sans-serif;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#lg .nf430-pv-why{font:600 14px/1.2 sans-serif;color:#9a9aa4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
-#lg .nf430-pv-key{flex:none;font:700 13px/1 sans-serif;color:#8a8a92}
-#lg .nf430-pv-none{font:600 16px/1.35 sans-serif;color:#b0b0ba}
-#lg .nf430-pv .lgp-hint{left:22px;right:22px;bottom:20px;font-size:16px;white-space:nowrap;overflow:hidden}
+/* Enhanced Watch / Pick Feed Modal */
+.nf430-pk-kick{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.nf430-live-badge{display:inline-block;padding:4px 10px;border-radius:6px;background:#e50914;color:#fff;font:800 14px/1.1 sans-serif;letter-spacing:.8px}
+.nf430-pk-ch{display:flex;align-items:center;gap:14px}
+.nf430-pk-rank{flex:none;width:32px;height:32px;border-radius:8px;background:rgba(255,255,255,.12);color:#ddd;font:800 17px/32px sans-serif;text-align:center}
+.nf430-pk-rank.best{background:#FFD400;color:#111}
+.nf430-pk-badges{flex:none;display:flex;align-items:center;gap:7px;margin-left:auto}
+.nf430-fbadge{display:inline-block;padding:4px 8px;border-radius:6px;font:800 13px/1 sans-serif;letter-spacing:.5px;background:rgba(255,255,255,.12);color:#ddd}
+.nf430-fbadge.cc-na{background:rgba(56,189,248,.22);color:#9be7ff}
+.nf430-fbadge.hd{background:rgba(52,211,153,.22);color:#86efac}
+.nf430-fbadge.tv{background:rgba(255,212,0,.18);color:#ffe875}
+.nf430-fbadge.ev{background:rgba(192,132,252,.24);color:#e2c3ff}
+.nf430-fbadge.warn{background:rgba(251,146,60,.24);color:#ffc79a}
+.nf430-fbadge.bad{background:rgba(229,9,20,.35);color:#ff9aa0}
