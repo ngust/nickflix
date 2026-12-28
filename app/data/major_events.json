@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "updated_at": "2026-12-27T22:30:00-07:00",
+  "updated_at": "2026-12-28T08:22:00-07:00",
   "window": {
-    "from": "2026-12-27",
+    "from": "2026-12-28",
     "to": "2027-02-28"
   },
   "schema": {
@@ -773,14 +773,13 @@
       "subtitle": "Lightweight · Sydney",
       "category": "combat",
       "badge": "🥊 Combat",
-      "start_iso": "2027-02-06",
-      "end_iso": "2027-02-06",
+      "start_iso": "2027-02-06T20:00:00-05:00",
+      "end_iso": "2027-02-06T23:00:00-05:00",
       "channels": [
         "PARAMOUNT+",
         "UFC"
       ],
-      "major": false,
-      "time_tba": true
+      "major": false
     },
     {
       "id": "boxing-garcia-lopez",
@@ -802,13 +801,12 @@
       "subtitle": "40th Royal Rumble · State Farm Stadium, Glendale",
       "category": "combat",
       "badge": "🥊 Wrestling",
-      "start_iso": "2027-02-06",
-      "end_iso": "2027-02-06",
+      "start_iso": "2027-02-06T18:00:00-05:00",
+      "end_iso": "2027-02-06T23:00:00-05:00",
       "channels": [
         "ESPN"
       ],
-      "major": true,
-      "time_tba": true
+      "major": true
     },
     {
       "id": "aew-dynasty-2027",
@@ -859,19 +857,18 @@
       "subtitle": "Middleweight · Cleveland",
       "category": "combat",
       "badge": "🥊 Combat",
-      "start_iso": "2027-02-13",
-      "end_iso": "2027-02-13",
+      "start_iso": "2027-02-13T20:00:00-05:00",
+      "end_iso": "2027-02-13T23:00:00-05:00",
       "channels": [
         "PARAMOUNT+",
         "UFC"
       ],
-      "major": false,
-      "time_tba": true
+      "major": false
     },
     {
       "id": "super-bowl-lxi",
       "title": "Super Bowl LXI",
-      "subtitle": "SoFi Stadium, Inglewood · halftime show",
+      "subtitle": "SoFi Stadium, Inglewood · halftime show headlined by Jay-Z",
       "category": "sports",
       "badge": "🏈 NFL",
       "start_iso": "2027-02-14T18:30:00-05:00",
@@ -890,14 +887,13 @@
       "subtitle": "Middleweight title · Orlando",
       "category": "combat",
       "badge": "🥊 Combat",
-      "start_iso": "2027-02-20",
-      "end_iso": "2027-02-20",
+      "start_iso": "2027-02-20T20:00:00-05:00",
+      "end_iso": "2027-02-20T23:30:00-05:00",
       "channels": [
         "PARAMOUNT+",
         "UFC"
       ],
-      "major": true,
-      "time_tba": true
+      "major": true
     },
     {
       "id": "nhl-stadium-series-2027",
@@ -905,11 +901,24 @@
       "subtitle": "Outdoor game · AT&T Stadium, Arlington",
       "category": "sports",
       "badge": "🏒 NHL",
-      "start_iso": "2027-02-20",
-      "end_iso": "2027-02-20",
+      "start_iso": "2027-02-20T20:00:00-05:00",
+      "end_iso": "2027-02-20T23:00:00-05:00",
       "channels": [
         "ABC",
         "SN"
+      ],
+      "major": true
+    },
+    {
+      "id": "bafta-film-awards-2027",
+      "title": "EE BAFTA Film Awards 2027",
+      "subtitle": "80th BAFTA Film Awards · London",
+      "category": "awards",
+      "badge": "🏆 Awards",
+      "start_iso": "2027-02-21",
+      "end_iso": "2027-02-21",
+      "channels": [
+        "BBC"
       ],
       "major": true,
       "time_tba": true
@@ -952,10 +961,26 @@
       "start_iso": "2027-02-27",
       "end_iso": "2027-02-27",
       "channels": [
-        "DAZN"
+        "DAZN",
+        "TNT",
+        "TRUTV"
       ],
       "major": true,
       "time_tba": true
+    },
+    {
+      "id": "ufc-fn-2027-02-27",
+      "title": "UFC Fight Night: Las Vegas",
+      "subtitle": "Main event TBA · Meta APEX, Las Vegas · main card 8 p.m. ET",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-02-27T20:00:00-05:00",
+      "end_iso": "2027-02-27T23:00:00-05:00",
+      "channels": [
+        "PARAMOUNT+",
+        "UFC"
+      ],
+      "major": false
     },
     {
       "id": "actor-awards-2027",

@@ -335,10 +335,9 @@ test("Feed events convert with correct local times, TBA handling and categories"
   const ufc = evs.find((e) => e.id === "feed430_ufc-336-van-kape");
   assert.strictEqual(ufc.cat430, "combat"); assert.strictEqual(ufc.major430, true);
   const rr = evs.find((e) => e.id === "feed430_wwe-royal-rumble-2027");
-  assert.strictEqual(rr.timeTba, true);
-  const zd = sb.zDate ? null : null;
-  // TBA start sits at local noon (UTC-7) => 19:00 UTC on Feb 6
-  assert.strictEqual(rr.start, Date.UTC(2027, 1, 6, 19, 0, 0));
+  assert.ok(!rr.timeTba, "Royal Rumble start time is announced");
+  // 6 PM ET = 23:00 UTC on Feb 6
+  assert.strictEqual(rr.start, Date.UTC(2027, 1, 6, 23, 0, 0));
   const ao = evs.find((e) => e.id === "feed430_australian-open-2027-mens-final");
   assert.strictEqual(ao.cat430, "racquet");
   assert.strictEqual(sb.nf430CatBadge(ao).cls, "racquet");
@@ -401,7 +400,9 @@ test("Feed events merge with built-in calendar / ESPN without duplicates and lan
   const major = sb.nf430RowsForTab("major", all, DEC27_2026).filter((r) => r.ev4).map((r) => r.ev4);
   assert(major.some((e) => /Super Bowl LXI/.test(e.title)), "Super Bowl in Major");
   assert.strictEqual(sb.NF430_TABS.find((t) => t.id === "specials").short, "Specials & Culture");
-  const tba = all.find((e) => /Royal Rumble/.test(e.title));
+  const rrPill = all.find((e) => /Royal Rumble/.test(e.title));
+  assert.strictEqual(sb.nf430TimePill(rrPill, DEC27_2026).sub, "4:00 PM", "Royal Rumble 6 PM ET = 4 PM PT");
+  const tba = all.find((e) => /BAFTA Film Awards/.test(e.title));
   assert.strictEqual(sb.nf430TimePill(tba, DEC27_2026).sub, "Time TBA");
 });
 
