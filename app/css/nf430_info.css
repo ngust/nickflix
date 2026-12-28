@@ -1,0 +1,56 @@
+/* NickFlix 4.30.0 - Details / More Info redesign. No backdrop-filter blur. */
+
+/* IMDb badge on hero + details meta */
+.rate.n430-imdb .rb{background:#f5c518;color:#000}
+
+/* More Info layout */
+#nf-more.n430-more .n430-in{padding:64px 90px 40px 90px}
+#nf-more .n430-k{font:800 22px/1 sans-serif;letter-spacing:3px;text-transform:uppercase;color:#FFD400;margin-bottom:12px}
+#nf-more .n430-t{font-size:64px;line-height:1.05;margin-bottom:14px}
+#nf-more .n430-scores{display:flex;align-items:center;gap:16px;margin:6px 0 16px 0}
+#nf-more .n430-score{display:inline-flex;align-items:center;gap:10px;padding:8px 16px 8px 8px;border-radius:12px;background:rgba(255,255,255,.08);border:2px solid rgba(255,255,255,.10)}
+#nf-more .n430-score b{font:900 18px/1 sans-serif;padding:7px 10px;border-radius:7px;background:#3a3a46;color:#fff;letter-spacing:.3px}
+#nf-more .n430-score i{font:800 30px/1 sans-serif;font-style:normal;color:#fff}
+#nf-more .n430-score small{font:600 18px/1 sans-serif;color:#b9b9c4}
+#nf-more .n430-score.imdb b{background:#f5c518;color:#000}
+#nf-more .n430-score.rt b{background:#fa320a;color:#fff}
+#nf-more .n430-score.mc b{background:#66cc33;color:#06210f}
+#nf-more .n430-pills{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}
+#nf-more .n430-pills span{padding:6px 14px;border-radius:18px;background:rgba(255,255,255,.10);color:#e6e6ec;font:600 21px/1.2 sans-serif}
+#nf-more .n430-btns{margin-bottom:22px}
+#nf-more .n430-cols{display:flex;gap:48px;align-items:flex-start}
+#nf-more .n430-main{flex:1.35;min-width:0}
+#nf-more .n430-side{flex:1;min-width:0}
+#nf-more .n430-sec{font-size:22px;letter-spacing:2px;color:#FFD400;margin:4px 0 10px 0}
+#nf-more .n430-plot{font-size:27px;line-height:1.42;color:#ececf1;max-height:330px;overflow:hidden}
+#nf-more .n430-ppl{margin:0 0 18px 0}
+#nf-more .n430-ppl .mi-p{font-size:23px;line-height:1.35;color:#e0e0e6}
+#nf-more .n430-rec{padding:18px 22px;border-radius:14px;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.10)}
+#nf-more .n430-rec-h{font:800 20px/1 sans-serif;letter-spacing:2px;text-transform:uppercase;color:#FFD400;margin-bottom:12px}
+#nf-more .n430-cons{font:600 24px/1.35 sans-serif;color:#fff}
+#nf-more .n430-cons-s{margin-top:6px;font:600 17px/1 sans-serif;color:#b9b9c4}
+#nf-more .n430-snip{margin-top:12px;font:500 21px/1.4 sans-serif;color:#d6d6de}
+#nf-more .n430-rec-src{margin-top:10px;font:600 16px/1 sans-serif;color:#9a9aa6}
+#nf-more .n430-cast{margin-top:6px}
+#nf-more .n430-c{width:176px}
+#nf-more .n430-face{width:150px;height:150px;border-radius:75px;margin:0 auto;background-position:center 18%}
+#nf-more .n430-face.mi-ini{display:flex;align-items:center;justify-content:center;font-size:52px}
+#nf-more .n430-c .mi-cn{text-align:center;margin-top:10px}
+#nf-more .n430-c .mi-cc{text-align:center}
+#nf-more .n430-src{color:#a0a0ac}
+
+/* Trailer overlay */
+#nf-trailer{position:fixed;left:0;top:0;width:1920px;height:1080px;z-index:120;background:#000;display:flex;flex-direction:column}
+#nf-trailer.off{display:none}
+#nf-trailer .tr-top{flex:none;display:flex;justify-content:space-between;align-items:center;padding:22px 60px;color:#fff}
+#nf-trailer .tr-title{font:800 32px/1 sans-serif}
+#nf-trailer .tr-hint{font:700 24px/1 sans-serif;color:#FFD400}
+#nf-trailer .tr-box{flex:1;display:flex;align-items:center;justify-content:center}
+#nf-trailer .tr-frame{width:1600px;height:900px;border:0;background:#000}
+#nf-trailer .tr-foot{flex:none;text-align:center;padding:10px 0 18px 0;font:600 20px/1 sans-serif;color:#8e8e99}
+
+/* credits in the side column: one column, label + value */
+#nf-more .n430-ppl{display:block;max-width:none;margin-bottom:18px}
+#nf-more .n430-ppl .mi-p{display:flex;gap:16px;margin-bottom:8px}
+#nf-more .n430-ppl .mi-p span{flex:none;min-width:160px}
+#nf-more .n430-side{max-width:720px}

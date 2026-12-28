@@ -69,8 +69,8 @@ newest NF_BACKUP_KEEP (12) kept plus always the fullest one. A "default" state (
 stored over a real backup (409 default_over_real); a copy with fewer profiles and < 1/4 of the data is refused
 (409 downgrade) unless ?force=1.
 """
-import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.22.0"
+import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
+VERSION = "4.23.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -107,6 +107,21 @@ CFG = {
     "dl_quiet": float(env("NF_DL_QUIET", "5")),                 # 4.21.0: seconds after TV playback ends before background download resumes
     "host_cooldown": float(env("NF_HOST_COOLDOWN", "360")),     # 4.22.0: seconds to skip a timed-out/failed host before retrying it
     "failover_timeout": float(env("NF_FAILOVER_TIMEOUT", "6")), # 4.22.0: connect/header timeout when backup hosts are configured
+    "rd_token": env("NF_RD_TOKEN", ""),                         # 4.23.0: Real-Debrid API private token (never logged/committed)
+    "rd_timeout": float(env("NF_RD_TIMEOUT", "5")),             # 4.23.0: max seconds to resolve a title on Real-Debrid before falling back
+    "rd_ttl": float(env("NF_RD_TTL", "7200")),                  # 4.23.0: seconds to cache resolved Real-Debrid direct CDN URLs in RAM
+    "rd_max_gb": float(env("NF_RD_MAX_GB", "25")),              # 4.23.0: skip multi-GB remuxes larger than this
+    "rd_api": env("NF_RD_API", "https://api.real-debrid.com/rest/1.0").rstrip("/"),
+    "rd_cinemeta": env("NF_RD_CINEMETA", "https://v3-cinemeta.strem.io").rstrip("/"),
+    "rd_torrentio": env("NF_RD_TORRENTIO", "https://torrentio.strem.fun").rstrip("/"),
+    "cache_on_pause": env("NF_CACHE_ON_PAUSE", "1") != "0",     # 4.23.0: keep spooling active VOD to NAS disk while TV is paused
+    "pause_cache_max_s": float(env("NF_PAUSE_CACHE_MAX_S", "7200")),
+    "overnight_prefetch": env("NF_OVERNIGHT_PREFETCH", "1") != "0",   # 4.23.0: auto-prefetch My List + next 2 episodes overnight
+    "prefetch_start_h": int(env("NF_PREFETCH_START_H", "1")),
+    "prefetch_end_h": int(env("NF_PREFETCH_END_H", "6")),
+    "prefetch_quiet": float(env("NF_PREFETCH_QUIET", "900")),
+    "prefetch_max_items": int(env("NF_PREFETCH_MAX_ITEMS", "6")),
+    "prefetch_next_eps": int(env("NF_PREFETCH_NEXT_EPS", "2")),
 }
 CHUNK = 128 * 1024
 CFG["vod_back_mb"] = min(CFG["vod_back_mb"], CFG["mem_cap_mb"] / 2); PIN_MB = 20   # head + tail probe copies (HEAD_Z + TAIL_Z)
@@ -657,6 +672,366 @@ class Spool:
 MISSING = {}   # 4.20.0: redacted path -> time a title was found missing at the provider (for /status and the TV)
 BLKS = {"n": 0, "s": 0.0, "max": 0.0, "t": 0.0}   # 4.20.0: TV read pauses, summarised once a minute
 
+# ---------------------------------------------------------------- 4.23.0 Real-Debrid VOD resolver (stdlib only)
+RD = {"hits": 0, "misses": 0, "fallbacks": 0, "last_title": "", "last_source": ""}
+RD_CACHE = {}   # redacted VOD path -> {url, ctype, filename, filesize, title, imdb, expires}
+RD_NEG = {}     # redacted VOD path -> expires (short negative cache so Range seeks don't re-query)
+RD_META = {}    # (kind, sid) -> {title, year, imdb, season, episode, expires}
+RD_VID_EXTS = (".mp4", ".mkv", ".m4v", ".mov", ".ts", ".avi", ".webm")
+
+def rd_ctype_for(filename, fallback="video/mp4"):
+    low = (filename or "").lower()
+    if low.endswith(".mkv"): return "video/x-matroska"
+    if low.endswith(".mp4") or low.endswith(".m4v"): return "video/mp4"
+    if low.endswith(".ts"): return "video/mp2t"
+    if low.endswith(".avi"): return "video/x-msvideo"
+    if low.endswith(".mov"): return "video/quicktime"
+    if low.endswith(".webm"): return "video/webm"
+    return fallback
+
+def rd_clean_title(raw):
+    s = str(raw or "").strip()
+    if not s: return "", None
+    s = re.sub(r"^(?:[A-Z]{2,4}\s*[-|:]+\s*)+", "", s)
+    s = re.sub(r"\[(?:4K|UHD|HD|FHD|HDR|1080p|720p|2160p|EN|US|UK|MULTI|CAM|TS)\]", "", s, flags=re.I)
+    m_yr = re.search(r"\((\d{4})\)|\b((?:19|20)\d{2})\b", s)
+    year = int(m_yr.group(1) or m_yr.group(2)) if m_yr else None
+    if m_yr: s = s[:m_yr.start()] + " " + s[m_yr.end():]
+    s = re.sub(r"[\[\(]?\b(?:S\d{1,2}E\d{1,2}|4K|2160p|1080p|720p|HDR|HEVC|x265|x264)\b.*", "", s, flags=re.I)
+    s = re.sub(r"[._|]+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip(" -:([")
+    return s, year
+
+def rd_http_json(url, method="GET", headers=None, data=None, timeout=5.0):
+    hdr = {"User-Agent": "Mozilla/5.0 (compatible; nfproxy/%s)" % VERSION, "Accept": "application/json"}
+    if headers: hdr.update(headers)
+    body = urllib.parse.urlencode(data).encode("utf-8") if isinstance(data, dict) else data
+    req = urllib.request.Request(url, data=body, headers=hdr, method=method)
+    with urllib.request.urlopen(req, timeout=max(0.5, float(timeout))) as r:
+        raw = r.read()
+        return r.status, (json.loads(raw.decode("utf-8", "replace")) if raw else None)
+
+def rd_api_call(method, ep, data=None, timeout=5.0):
+    tok = CFG["rd_token"]
+    if not tok: raise RuntimeError("NF_RD_TOKEN not configured")
+    url = CFG["rd_api"] + ep
+    return rd_http_json(url, method=method, headers={"Authorization": "Bearer " + tok}, data=data, timeout=timeout)
+
+def rd_cinemeta_imdb(kind, title, year=None, timeout=3.0):
+    clean, yr = rd_clean_title(title)
+    if not clean: return None, ""
+    if year is None: year = yr
+    ctype = "series" if kind == "series" else "movie"
+    url = "%s/catalog/%s/top/search=%s.json" % (CFG["rd_cinemeta"], ctype, urllib.parse.quote(clean))
+    _, d = rd_http_json(url, timeout=timeout)
+    metas = (d or {}).get("metas") or []
+    if not metas: return None, clean
+    def norm(x): return re.sub(r"[^a-z0-9]+", "", str(x or "").lower())
+    want = norm(clean)
+    best, best_sc = None, -1
+    for m in metas[:12]:
+        mid = str(m.get("id") or "")
+        if not mid.startswith("tt"): continue
+        nm = str(m.get("name") or "")
+        sc = 0
+        if norm(nm) == want: sc += 100
+        elif want and want in norm(nm): sc += 50
+        rel = str(m.get("releaseInfo") or "")
+        if year and str(year) in rel: sc += 40
+        elif year and re.search(r"\d{4}", rel):
+            try:
+                if abs(int(re.search(r"(\d{4})", rel).group(1)) - year) <= 1: sc += 20
+            except Exception: pass
+        if sc > best_sc: best_sc = sc; best = (mid, nm or clean)
+    return best if best else (None, clean)
+
+def rd_parse_vod_path(path):
+    m = re.match(r"^/(movie|series)/([^/]+)/([^/]+)/([\w-]+)\.([A-Za-z0-9]+)$", path or "")
+    if not m: return None
+    return m.group(1), urllib.parse.unquote(m.group(2)), urllib.parse.unquote(m.group(3)), m.group(4), m.group(5)
+
+def rd_backup_meta(kind, sid):
+    bk = bk_read()
+    keys = (bk or {}).get("keys") if isinstance(bk, dict) else None
+    if not isinstance(keys, dict): return None
+    sid_s = str(sid)
+    for k, v in keys.items():
+        if not k.startswith("nf_p_"): continue
+        try: d = json.loads(v) or {}
+        except Exception: continue
+        if not isinstance(d, dict): continue
+        if kind == "movie":
+            for arr_k in ("hist", "list", "wl"):
+                for entry in (d.get(arr_k) or []):
+                    it = entry.get("it") if isinstance(entry, dict) else None
+                    if not isinstance(it, dict): continue
+                    if str(it.get("id") or "") == sid_s and (it.get("t") in ("movies", "movie") or str(entry.get("k") or "").startswith("movies:")):
+                        title, yr = rd_clean_title(it.get("n") or "")
+                        return {"title": title or str(it.get("n") or ""), "year": yr, "imdb": it.get("imdb") or ""}
+        else:
+            pos = d.get("pos") or {}
+            if isinstance(pos, dict):
+                for pk, pv in pos.items():
+                    if not str(pk).startswith("series:") or not isinstance(pv, dict): continue
+                    ep = pv.get("ep") if isinstance(pv.get("ep"), dict) else None
+                    if ep and str(ep.get("id") or "") == sid_s:
+                        ser_id = str(pk).split(":", 1)[1]
+                        title = ""
+                        for arr_k in ("hist", "list", "wl"):
+                            for entry in (d.get(arr_k) or []):
+                                it = entry.get("it") if isinstance(entry, dict) else None
+                                if isinstance(it, dict) and str(it.get("id") or "") == ser_id:
+                                    title = str(it.get("n") or ""); break
+                            if title: break
+                        clean, yr = rd_clean_title(title)
+                        return {"title": clean or title, "year": yr, "series_id": ser_id, "season": ep.get("s"), "episode": ep.get("e")}
+    return None
+
+def rd_xtream_meta(kind, u, p, sid, series_id=None, timeout=2.5):
+    if not CFG["upstream"] or not u or not p: return None
+    qs = urllib.parse.urlencode({
+        "username": u, "password": p,
+        "action": "get_vod_info" if kind == "movie" else "get_series_info",
+        "vod_id" if kind == "movie" else "series_id": str(sid if kind == "movie" else (series_id or "")),
+    })
+    if kind == "series" and not series_id: return None
+    url = host_url(host_pick(), "/player_api.php?" + qs)
+    try:
+        _, d = rd_http_json(url, timeout=timeout)
+    except Exception:
+        return None
+    if not isinstance(d, dict): return None
+    info = d.get("info") if isinstance(d.get("info"), dict) else {}
+    mdata = d.get("movie_data") if isinstance(d.get("movie_data"), dict) else {}
+    raw_name = info.get("o_name") or info.get("name") or mdata.get("name") or ""
+    clean, yr = rd_clean_title(raw_name)
+    if yr is None:
+        m_y = re.search(r"((?:19|20)\d{2})", str(info.get("releasedate") or info.get("releaseDate") or ""))
+        if m_y: yr = int(m_y.group(1))
+    imdb = str(info.get("imdb_id") or info.get("imdb") or "").strip()
+    if imdb and not imdb.startswith("tt"):
+        imdb = ("tt" + imdb) if imdb.isdigit() else ""
+    out = {"title": clean or raw_name, "year": yr, "imdb": imdb}
+    if kind == "series" and isinstance(d.get("episodes"), dict):
+        for snum, eps in d["episodes"].items():
+            for ep in (eps or []):
+                if isinstance(ep, dict) and str(ep.get("id") or "") == str(sid):
+                    out["season"] = int(ep.get("season") or snum)
+                    out["episode"] = int(ep.get("episode_num") or 1)
+                    break
+    return out if (out["title"] or out["imdb"]) else None
+
+def rd_select_candidates(streams, max_gb=None, is_series=False):
+    if max_gb is None: max_gb = CFG["rd_max_gb"]
+    min_gb = 0.12 if is_series else 0.3
+    out = []
+    seen = set()
+    for s in (streams or []):
+        if not isinstance(s, dict): continue
+        ih = str(s.get("infoHash") or "").strip().lower()
+        if not ih or len(ih) < 32 or ih in seen: continue
+        seen.add(ih)
+        txt = (str(s.get("name") or "") + " " + str(s.get("title") or "") + " " + str(s.get("description") or ""))
+        low = txt.lower()
+        if any(bad in low for bad in ("hdcam", "camrip", "telesync", "tsrip", "screener", "workprint", "av1", ".iso", ".rar", ".zip", "3d sbs", "hsbs")):
+            continue
+        if re.search(r"\bcam\b", low): continue
+        if re.search(r"\b(dv|dolby[ ._-]?vision)\b", low) and "hdr" not in low:
+            continue
+        m_sz = re.search(r"(?:💾|size[: ]+)\s*([\d.]+)\s*(GB|MB|GiB|MiB)", txt, re.I)
+        if not m_sz: m_sz = re.search(r"\b([\d.]+)\s*(GB|GiB|MB|MiB)\b", txt, re.I)
+        sz_gb = (float(m_sz.group(1)) / (1024.0 if m_sz.group(2).lower().startswith("m") else 1.0)) if m_sz else (2.0 if is_series else 5.0)
+        if sz_gb > max_gb or sz_gb < min_gb: continue
+        m_sd = re.search(r"👤\s*(\d+)", txt)
+        seeds = int(m_sd.group(1)) if m_sd else 0
+        is_1080 = "1080p" in low
+        is_4k = ("2160p" in low) or ("4k" in low)
+        is_720 = "720p" in low
+        if not (is_1080 or is_4k or is_720): continue
+        sc = (100.0 if is_1080 else (85.0 if is_4k else 45.0))
+        sc += min(seeds, 100) * 0.45
+        target_gb = 3.0 if is_series else 6.0
+        sc -= abs(sz_gb - target_gb) * 1.8
+        if ".mp4" in low or "mp4" in low: sc += 10.0
+        if any(k in low for k in ("web-dl", "webdl", "webrip", "bluray", "brrip")): sc += 8.0
+        if any(k in low for k in ("x264", "h264", "h.264", "x265", "hevc", "h265", "h.265")): sc += 6.0
+        if "remux" in low: sc -= 35.0
+        out.append({"score": sc, "infoHash": ih, "fileIdx": s.get("fileIdx"), "sz_gb": sz_gb, "seeds": seeds})
+    out.sort(key=lambda x: -x["score"])
+    return out
+
+def rd_pick_file(files, file_idx=None, season=None, episode=None):
+    vids = [f for f in (files or []) if isinstance(f, dict) and any(str(f.get("path") or "").lower().endswith(e) for e in RD_VID_EXTS)]
+    if not vids: return None
+    if file_idx is not None:
+        try:
+            idx = int(file_idx)
+            if 0 <= idx < len(files):
+                f = files[idx]
+                if f in vids: return f
+        except Exception: pass
+    if season is not None and episode is not None:
+        pat = re.compile(r"s0*%d[ ._-]*e0*%d\b|\b%dx0*%d\b" % (int(season), int(episode), int(season), int(episode)), re.I)
+        matched = [f for f in vids if pat.search(str(f.get("path") or ""))]
+        if matched: return max(matched, key=lambda f: int(f.get("bytes") or 0))
+    return max(vids, key=lambda f: int(f.get("bytes") or 0))
+
+def rd_delete_quiet(tid, timeout=2.0):
+    if not tid: return
+    try: rd_api_call("DELETE", "/torrents/delete/" + str(tid), timeout=timeout)
+    except Exception: pass
+
+def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, deadline=None):
+    if not CFG["rd_token"] or not imdb_id: return None
+    if deadline is None: deadline = now() + CFG["rd_timeout"]
+    def rem(): return max(0.4, deadline - now())
+    is_series = (kind == "series")
+    if is_series:
+        if season is None or episode is None: return None
+        t_url = "%s/stream/series/%s:%d:%d.json" % (CFG["rd_torrentio"], imdb_id, int(season), int(episode))
+    else:
+        t_url = "%s/stream/movie/%s.json" % (CFG["rd_torrentio"], imdb_id)
+    if now() >= deadline: return None
+    try:
+        _, d = rd_http_json(t_url, timeout=min(3.0, rem()))
+    except Exception as e:
+        pdiag("debrid: torrentio error for %s: %s" % (imdb_id, err(e)))
+        return None
+    cands = rd_select_candidates((d or {}).get("streams"), is_series=is_series)
+    for c in cands[:4]:
+        if now() >= deadline: break
+        tid = None
+        keep_tid = False
+        try:
+            _, added = rd_api_call("POST", "/torrents/addMagnet", {"magnet": "magnet:?xt=urn:btih:" + c["infoHash"]}, timeout=min(3.0, rem()))
+            tid = (added or {}).get("id")
+            if not tid or now() >= deadline: continue
+            _, info = rd_api_call("GET", "/torrents/info/" + str(tid), timeout=min(3.0, rem()))
+            best = rd_pick_file((info or {}).get("files"), c.get("fileIdx"), season, episode)
+            if not best or now() >= deadline: continue
+            rd_api_call("POST", "/torrents/selectFiles/" + str(tid), {"files": str(best["id"])}, timeout=min(3.0, rem()))
+            _, info2 = rd_api_call("GET", "/torrents/info/" + str(tid), timeout=min(3.0, rem()))
+            if (info2 or {}).get("status") != "downloaded" or not (info2 or {}).get("links"):
+                continue
+            _, un = rd_api_call("POST", "/unrestrict/link", {"link": info2["links"][0]}, timeout=min(3.0, rem()))
+            dl_url = str((un or {}).get("download") or "")
+            if not dl_url.startswith("http"): continue
+            fname = str((un or {}).get("filename") or best.get("path") or "")
+            fsize = int((un or {}).get("filesize") or best.get("bytes") or 0)
+            keep_tid = True
+            return {
+                "url": dl_url, "filename": fname, "filesize": fsize,
+                "ctype": rd_ctype_for(fname, "video/mp4"),
+                "imdb": imdb_id, "title": title or fname,
+                "expires": now() + CFG["rd_ttl"],
+            }
+        except urllib.error.HTTPError as e:
+            if e.code == 451:
+                pdiag("debrid: candidate 451 infringing_file for %s, trying next" % imdb_id)
+            else:
+                pdiag("debrid: candidate HTTP %d for %s" % (e.code, imdb_id))
+        except Exception as e:
+            pdiag("debrid: candidate error for %s: %s" % (imdb_id, err(e)))
+        finally:
+            if tid and not keep_tid:
+                rd_delete_quiet(tid, timeout=1.5)
+    return None
+
+def rd_resolve_vod_sync(path, meta_hint=None, timeout=None):
+    if not CFG["rd_token"]: return None
+    parsed = rd_parse_vod_path(path)
+    if not parsed: return None
+    kind, u, p, sid, ext = parsed
+    rpath = redact(path)
+    t = now()
+    cached = RD_CACHE.get(rpath)
+    if cached and cached.get("expires", 0) > t:
+        RD["hits"] += 1; RD["last_title"] = cached.get("title") or rpath; RD["last_source"] = "real-debrid"
+        return cached
+    if RD_NEG.get(rpath, 0) > t:
+        RD["misses"] += 1; RD["last_source"] = "upstream"
+        return None
+    budget = float(timeout if timeout is not None else CFG["rd_timeout"])
+    deadline = now() + budget
+    meta = dict(meta_hint) if isinstance(meta_hint, dict) else {}
+    # 1. Check /dl queue metadata
+    _, dl_key = dl_key_for(kind, sid, ext)
+    dl_it = DL["by_key"].get(dl_key)
+    if dl_it:
+        meta.setdefault("title", dl_it.get("title") or "")
+        if dl_it.get("season") is not None: meta.setdefault("season", dl_it.get("season"))
+        if dl_it.get("episode") is not None: meta.setdefault("episode", dl_it.get("episode"))
+        if kind == "series" and dl_it.get("item_id") and str(dl_it.get("item_id")) != str(sid):
+            meta.setdefault("series_id", str(dl_it.get("item_id")))
+    # 2. Check cached metadata
+    mk = (kind, str(sid))
+    cm = RD_META.get(mk)
+    if cm and cm.get("expires", 0) > t:
+        for k_, v_ in cm.items():
+            if k_ != "expires" and v_ and not meta.get(k_): meta[k_] = v_
+    # 3. Check profile backup
+    if not meta.get("title") or (kind == "series" and (meta.get("season") is None or meta.get("episode") is None)):
+        bm = rd_backup_meta(kind, sid)
+        if bm:
+            for k_, v_ in bm.items():
+                if v_ is not None and v_ != "" and not meta.get(k_): meta[k_] = v_
+    # 4. Check Xtream player_api.php for title/imdb_id
+    if (not meta.get("imdb") and (not meta.get("title") or kind == "movie")) and now() < deadline - 1.0:
+        xm = rd_xtream_meta(kind, u, p, sid, series_id=meta.get("series_id"), timeout=min(2.0, max(0.5, deadline - now() - 0.5)))
+        if xm:
+            for k_, v_ in xm.items():
+                if v_ is not None and v_ != "" and not meta.get(k_): meta[k_] = v_
+    title = str(meta.get("title") or "")
+    imdb = str(meta.get("imdb") or "")
+    year = meta.get("year")
+    if not imdb and title and now() < deadline - 0.6:
+        try:
+            imdb, norm_title = rd_cinemeta_imdb(kind, title, year=year, timeout=min(2.5, max(0.5, deadline - now() - 0.5)))
+            if norm_title: title = norm_title
+        except Exception as e:
+            pdiag("debrid: cinemeta error for %s: %s" % (title[:60], err(e)))
+    if imdb or title:
+        RD_META[mk] = {"title": title, "year": year, "imdb": imdb, "season": meta.get("season"), "episode": meta.get("episode"), "expires": now() + 86400}
+    if not imdb:
+        RD["misses"] += 1; RD["last_title"] = title or rpath; RD["last_source"] = "upstream"
+        RD_NEG[rpath] = now() + 300
+        return None
+    res = rd_resolve_imdb_sync(kind, imdb, title=title, season=meta.get("season"), episode=meta.get("episode"), deadline=deadline)
+    if res:
+        RD_CACHE[rpath] = res
+        RD["hits"] += 1; RD["last_title"] = res.get("title") or title; RD["last_source"] = "real-debrid"
+        pdiag("debrid: resolved %s -> %s (%.2f GB)" % (res.get("title") or rpath, urllib.parse.urlsplit(res["url"]).hostname or "rd", (res.get("filesize") or 0) / 1e9))
+        return res
+    RD["misses"] += 1; RD["fallbacks"] += 1; RD["last_title"] = title or rpath; RD["last_source"] = "upstream"
+    RD_NEG[rpath] = now() + 300
+    return None
+
+async def rd_resolve_vod(path, meta_hint=None):
+    if not CFG["rd_token"]: return None
+    loop = asyncio.get_running_loop()
+    try:
+        return await asyncio.wait_for(loop.run_in_executor(None, rd_resolve_vod_sync, path, meta_hint, CFG["rd_timeout"]), timeout=CFG["rd_timeout"] + 0.5)
+    except asyncio.TimeoutError:
+        RD["misses"] += 1; RD["fallbacks"] += 1; RD["last_source"] = "upstream"
+        pdiag("debrid: timed out (%.1fs) for %s -> falling back to upstream" % (CFG["rd_timeout"], redact(path)))
+        return None
+    except Exception as e:
+        RD["misses"] += 1; RD["fallbacks"] += 1; RD["last_source"] = "upstream"
+        pdiag("debrid: error for %s -> fallback: %s" % (redact(path), err(e)))
+        return None
+
+def rd_status():
+    V = STATE["vod"]
+    return {
+        "enabled": bool(CFG["rd_token"]),
+        "active": bool(V and not V.closed and getattr(V, "source", "") == "real-debrid"),
+        "hits": RD["hits"],
+        "misses": RD["misses"],
+        "fallbacks": RD["fallbacks"],
+        "last_title": RD["last_title"] or None,
+        "last_source": RD["last_source"] or ("upstream" if CFG["upstream"] else None),
+    }
+
 class Vod:
     def __init__(self, path):
         self.path = path; self.url = CFG["upstream"] + path; self.size = None; self.ctype = "video/mp4"
@@ -665,6 +1040,7 @@ class Vod:
         self.sent = 0; self.got = 0; self.reconnects = 0; self.restarts = 0; self.send_rate = 0.0; self.intake_rate = 0.0; self.cons_rate = 0.0
         self.sp = None; self.fails = 0; self.fail_t0 = 0.0; self.last_data = 0.0; self.br = 0.0   # 4.20.0
         self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = host_pick(); self.zero = 0; self.nofile = 0; self.detouring = 0
+        self.rd_url = None; self.rd_ctype = None; self.rd_title = ""; self.source = "upstream"; self.rd_fails = 0   # 4.23.0
     # 4.18.1: the read-ahead window is fixed 256 KB blocks (Blocks): no big copies (4.17.1) and no heap fragmentation.
     def sp_on(self): return self.sp is not None and not self.sp.bad
     def sp_has(self, o): return self.sp_on() and self.sp.has(o)
@@ -678,7 +1054,24 @@ class Vod:
             if self.sp.R: pdiag("vod spool: resume with %.0f MB already on disk" % (self.sp.stored() / MB))
         except Exception as e:
             SPOOL["errors"] += 1; SPOOL["err"] = err(e); self.sp = None; pdiag("spool: could not open, RAM only:", err(e))
-    def ahead_cap(self): return (SPOOL["mb"] if self.sp_on() else CFG["vod_ahead_mb"]) * MB
+    def ahead_cap(self): return (min(SPOOL["mb"], SPOOL["cap_mb"]) if self.sp_on() else CFG["vod_ahead_mb"]) * MB
+    def caching_on_pause(self):
+        """4.23.0: True while TV is paused (clients==0) and spool continues pulling ahead into local NAS cache"""
+        if not CFG["cache_on_pause"] or not self.sp_on() or self.closed or self.err: return False
+        if self.clients > 0 or not self.feeding(): return False
+        if self.size is not None and self.we >= self.size: return False
+        if (self.we - self.want) >= self.ahead_cap(): return False
+        if self.sp.stored() >= SPOOL["cap_mb"] * MB: return False
+        if now() - self.idle_since >= CFG["pause_cache_max_s"]: return False
+        return True
+    async def resolve_debrid(self, meta_hint=None):
+        res = await rd_resolve_vod(self.path, meta_hint=meta_hint)
+        if res and res.get("url"):
+            self.rd_url = res["url"]; self.rd_ctype = res.get("ctype") or "video/mp4"
+            self.rd_title = res.get("title") or ""; self.source = "real-debrid"
+            return True
+        self.rd_url = None; self.source = "upstream"
+        return False
     @property
     def ws(self):
         s = self.buf.start
@@ -712,7 +1105,7 @@ class Vod:
         return self.ws <= o <= self.we + 2 * MB + int(max(self.intake_rate, min(r * 1.5, 48 * MB)))
     def feeding(self): return self.task is not None and not self.task.done()
     def url_now(self):
-        return host_url(self.host, self.path)
+        return self.rd_url if self.rd_url else host_url(self.host, self.path)
     # ---- 4.19.1: head/tail probe copies. The window (the thing that keeps the TV fed) is never thrown away for a probe.
     def pin_add(self, start, data):
         if data and self.sp_on() and self.size: self.sp.write(start, data)   # 4.20.0: probe copies also land on disk
@@ -803,7 +1196,10 @@ class Vod:
                 if self.size is not None and self.we >= self.size: return
                 g0 = self.got
                 self.up = await Upstream().open(self.url_now(), rng=self.we, timeout=host_open_timeout(15))
-                h = self.up.headers; self.ctype = h.get("content-type", self.ctype)
+                h = self.up.headers; ct = h.get("content-type", self.ctype)
+                if self.rd_url and ct.lower().split(";")[0].strip() in ("application/force-download", "application/octet-stream", ""):
+                    ct = self.rd_ctype or self.ctype
+                self.ctype = ct
                 m = re.search(r"/(\d+)", h.get("content-range", ""))
                 nsz = None
                 if m: nsz = int(m.group(1))
@@ -818,6 +1214,9 @@ class Vod:
                 skip = None
                 while not self.closed:
                     ahead = self.we - self.want; ahead_cap = self.ahead_cap()
+                    if self.clients <= 0 and CFG["cache_on_pause"] and self.sp_on():
+                        if self.sp.stored() >= SPOOL["cap_mb"] * MB or ahead >= ahead_cap or (now() - self.idle_since >= CFG["pause_cache_max_s"]):
+                            self.up.close(); self.up = None; self.notify(); return
                     if ahead > ahead_cap:   # far enough ahead: let TCP backpressure hold the provider
                         await asyncio.sleep(0.1); continue
                     d = await self.up.read(CHUNK, CFG["up_timeout"] if ahead >= 32 * MB else min(6.0, CFG["up_timeout"]))   # 4.19.1: thin window -> do not sit 12 s on a stuck provider connection
@@ -851,6 +1250,14 @@ class Vod:
                 elif self.got - g0 >= 65536: self.nofile = 0
                 pdiag("vod", redact(self.path), "drop at %.1f MB (ahead %.1f MB, fail %d, host %d):" % (self.we / MB, (self.we - self.want) / MB, fails, self.host % (1 + len(CFG["alts"]))), err(e))
                 if self.up: self.up.close(); self.up = None
+                if self.rd_url:
+                    self.rd_fails += 1
+                    if self.rd_fails >= 2 or any(code in str(e) for code in ("HTTP 403", "HTTP 404", "HTTP 410", "HTTP 451")):
+                        pdiag("debrid: CDN error on %s (%s) -> falling back to upstream" % (redact(self.path), err(e)))
+                        self.rd_url = None; self.source = "upstream"; RD_CACHE.pop(redact(self.path), None)
+                        RD["fallbacks"] += 1; RD["last_source"] = "upstream"
+                        fails = 0; self.fails = 0; self.zero = 0; self.nofile = 0
+                        await asyncio.sleep(0.2); continue
                 if fails > 30 and now() - self.fail_t0 > CFG["outage_s"]: self.err = err(e); self.err_at = now(); pdiag("vod gave up after %d failures in %.0f s" % (fails, now() - self.fail_t0)); self.notify(); return
                 if self.size is None and self.nofile >= 3:   # 4.19.1: the provider never gave a real file (200 + a few bytes, empty body): tell the TV at once instead of after 30 s of retries. 4.21.1: timeouts / connection errors / 5xx are not counted
                     self.err = "provider has no stream for this title: " + err(e); self.err_at = now(); MISSING[redact(self.path)] = time.time(); del_sp = self.sp; self.sp = None
@@ -858,7 +1265,7 @@ class Vod:
                         try: del_sp.close(); spool_rm(del_sp.key)
                         except Exception: pass
                     pdiag("vod", redact(self.path), "unavailable at the provider (no file after 3 tries) - telling the TV"); self.notify(); return
-                if len(host_list()) > 1 and self.zero >= 1 and (transient_err(e) or (self.zero >= 2 and self.zero % 2 == 0)):   # 4.22.0: rotate sticky active host and cool down the failing host
+                if not self.rd_url and len(host_list()) > 1 and self.zero >= 1 and (transient_err(e) or (self.zero >= 2 and self.zero % 2 == 0)):   # 4.22.0: rotate sticky active host and cool down the failing host
                     self.host = host_mark_bad(self.host, err(e))
                 # 4.19.1: no data at all = provider-side trouble; do not hammer it (every failed open used to come 0.2-8 s apart)
                 await asyncio.sleep(max(backoff[min(fails - 1, len(backoff) - 1)], min(2.0 * self.zero, 6.0) if self.zero >= 2 else 0))
@@ -902,6 +1309,8 @@ async def serve_vod(path, headers, w, r=None):
             if not V2 or V2.path != path or V2.closed:
                 await stop_all("switch to vod " + redact(path))
                 V2 = Vod(path); STATE["vod"] = V2; V2.sp_attach()
+                if CFG["rd_token"] and not (V2.sp_on() and V2.size and V2.sp.run_end(0) >= V2.size):
+                    await V2.resolve_debrid()
                 pc = PINCACHE.pop(path, None)
                 if pc and now() - pc[0] < PINCACHE_TTL and pc[2] and off < pc[2]:
                     V2.pins = list(pc[1]); V2.size = pc[2]; V2.ctype = pc[3]
@@ -1700,6 +2109,14 @@ async def dl_run_one(it):
     hosts = [CFG["upstream"]] + CFG["alts"]
     job = DlJob(it); job.task = asyncio.current_task()
     sp = None; fails = 0; zero = 0; nofile = 0; host_i = host_pick(); backoff = [0.5, 1, 2, 4, 6, 8, 10]
+    rd_url = None; rd_ctype = None; rd_fails = 0
+    if CFG["rd_token"]:
+        meta_hint = {"title": it.get("title") or "", "season": it.get("season"), "episode": it.get("episode")}
+        if it.get("kind") == "series" and it.get("item_id") and str(it.get("item_id")) != str(it.get("sid")):
+            meta_hint["series_id"] = str(it.get("item_id"))
+        rd_res = await rd_resolve_vod(path, meta_hint=meta_hint)
+        if rd_res and rd_res.get("url"):
+            rd_url = rd_res["url"]; rd_ctype = rd_res.get("ctype") or "video/mp4"
     try:
         sp = Spool(path, pinned=True)
         if sp.bad:
@@ -1725,9 +2142,11 @@ async def dl_run_one(it):
                     if busy or job.stopped or it["key"] not in DL["by_key"]:
                         it["state"] = "waiting" if busy else it["state"]; it["note"] = reason if busy else ""; return
                     STATE["dl"] = job
-                url = host_url(host_i, path)
+                url = rd_url if rd_url else host_url(host_i, path)
                 await up.open(url, rng=off, timeout=host_open_timeout(15))
                 h = up.headers; ctype = h.get("content-type", "video/mp4")
+                if rd_url and ctype.lower().split(";")[0].strip() in ("application/force-download", "application/octet-stream", ""):
+                    ctype = rd_ctype or "video/mp4"
                 m = re.search(r"/(\d+)", h.get("content-range", ""))
                 nsz = None
                 if m: nsz = int(m.group(1))
@@ -1802,9 +2221,15 @@ async def dl_run_one(it):
                 if (not sp.size and nofile >= 3) or "HTTP 404" in str(e) or "HTTP 410" in str(e):
                     sp.close(); sp = None; spool_rm(key)
                     it["state"] = "failed"; it["error"] = "Title unavailable from provider"; dl_save(); return
+                if rd_url:
+                    rd_fails += 1
+                    if rd_fails >= 2 or any(code in str(e) for code in ("HTTP 403", "HTTP 404", "HTTP 410", "HTTP 451")):
+                        pdiag("dl: debrid failed for %s (%s) -> falling back to upstream" % (it["rpath"], err(e)))
+                        rd_url = None; RD_CACHE.pop(redact(path), None); RD["fallbacks"] += 1; RD["last_source"] = "upstream"
+                        fails = 0; zero = 0; nofile = 0; continue
                 if fails >= 10 and not (transient_err(e) and fails < 40):   # 4.21.1: a provider that is timing out is retried longer (with host rotation) instead of failing the download
                     it["state"] = "failed"; it["error"] = "Download failed: " + err(e); dl_save(); return
-                if len(host_list()) > 1 and zero >= 1 and (transient_err(e) or (zero >= 2 and zero % 2 == 0)): host_i = host_mark_bad(host_i, err(e))
+                if not rd_url and len(host_list()) > 1 and zero >= 1 and (transient_err(e) or (zero >= 2 and zero % 2 == 0)): host_i = host_mark_bad(host_i, err(e))
                 wait = backoff[min(fails - 1, len(backoff) - 1)]
                 t_end = now() + wait
                 while now() < t_end:
@@ -1910,6 +2335,199 @@ async def serve_dl(meth, path, headers, r, w):
         return reply(w, 200, {"ok": True, "removed": it is not None, "ready_count": sum(1 for x in DL["items"] if x["state"] == "ready")})
     return reply(w, 404, {"ok": False, "error": "unknown /dl endpoint"})
 
+# ---------------------------------------------------------------- 4.23.0 overnight My List + next-2-episodes auto-prefetch
+PREFETCH = {"last_run": 0.0, "queued": 0, "last_added": 0, "last_error": ""}
+
+def prefetch_window_str():
+    return "%02d:00-%02d:00" % (CFG["prefetch_start_h"] % 24, CFG["prefetch_end_h"] % 24)
+
+def prefetch_in_window(hour=None):
+    h = time.localtime().tm_hour if hour is None else (int(hour) % 24)
+    a, b = CFG["prefetch_start_h"] % 24, CFG["prefetch_end_h"] % 24
+    if a == b: return True
+    return (a <= h < b) if a < b else (h >= a or h < b)
+
+def prefetch_series_episodes(series_id):
+    acct = dl_acct()
+    if not acct or not CFG["upstream"]: return []
+    u, p = acct
+    qs = urllib.parse.urlencode({"username": u, "password": p, "action": "get_series_info", "series_id": str(series_id)})
+    url = host_url(host_pick(), "/player_api.php?" + qs)
+    try:
+        _, d = rd_http_json(url, timeout=8.0)
+    except Exception:
+        return []
+    eps_map = (d or {}).get("episodes") if isinstance(d, dict) else None
+    if not isinstance(eps_map, dict): return []
+    out = []
+    for snum, elist in eps_map.items():
+        for ep in (elist or []):
+            if not isinstance(ep, dict) or not ep.get("id"): continue
+            try: s_i = int(ep.get("season") or snum)
+            except Exception: s_i = 1
+            try: e_i = int(ep.get("episode_num") or 0)
+            except Exception: e_i = 0
+            out.append({
+                "id": str(ep["id"]), "season": s_i, "episode": e_i,
+                "ext": str(ep.get("container_extension") or "mp4").lstrip(".") or "mp4",
+                "title": str(ep.get("title") or ("S%02dE%02d" % (s_i, e_i)))[:160],
+            })
+    out.sort(key=lambda x: (x["season"], x["episode"]))
+    return out
+
+def prefetch_candidates_from_backup(bk, series_fetcher=None):
+    """Extract next-2 unwatched episodes for in-progress series + unwatched My List movies from profile backup."""
+    keys = (bk or {}).get("keys") if isinstance(bk, dict) else None
+    if not isinstance(keys, dict): return []
+    if series_fetcher is None: series_fetcher = prefetch_series_episodes
+    watched_movies = set()
+    series_prog = {}   # series_id -> {ts, title, poster, season, episode, finished, episodes_hint}
+    mylist_movies = [] # (ts, {kind, sid, ext, title, poster, item_id})
+    for k, v in keys.items():
+        if not k.startswith("nf_p_"): continue
+        try: d = json.loads(v) or {}
+        except Exception: continue
+        if not isinstance(d, dict): continue
+        pos = d.get("pos") if isinstance(d.get("pos"), dict) else {}
+        hist = d.get("hist") if isinstance(d.get("hist"), list) else []
+        # Map item metadata from hist + list + wl
+        meta_by_key = {}
+        for arr_k in ("hist", "list", "wl"):
+            for entry in (d.get(arr_k) or []):
+                if not isinstance(entry, dict): continue
+                ek = str(entry.get("k") or "")
+                it = entry.get("it") if isinstance(entry.get("it"), dict) else {}
+                if ek and it: meta_by_key.setdefault(ek, (it, float(entry.get("ts") or 0)))
+        for pk, pv in pos.items():
+            if not isinstance(pv, dict): continue
+            t_ms = float(pv.get("t") or 0); d_ms = float(pv.get("d") or 0)
+            finished = (d_ms > 0 and (t_ms / d_ms) >= 0.85)
+            if str(pk).startswith("movies:") and finished:
+                watched_movies.add(str(pk).split(":", 1)[1])
+            elif str(pk).startswith("series:"):
+                ser_id = str(pk).split(":", 1)[1]
+                ep = pv.get("ep") if isinstance(pv.get("ep"), dict) else {}
+                s_i = ep.get("s"); e_i = ep.get("e")
+                if s_i is None or e_i is None: continue
+                it, ts = meta_by_key.get(pk, ({}, float(pv.get("ts") or 0)))
+                cur = series_prog.get(ser_id)
+                if cur is None or ts >= cur["ts"]:
+                    series_prog[ser_id] = {
+                        "ts": ts, "title": str(it.get("n") or ("Series " + ser_id))[:160],
+                        "poster": str(it.get("img") or "")[:500],
+                        "season": int(s_i), "episode": int(e_i), "finished": finished,
+                        "episodes_hint": pv.get("episodes") if isinstance(pv.get("episodes"), list) else None,
+                    }
+        for arr_k in ("list", "wl"):
+            for entry in (d.get(arr_k) or []):
+                if not isinstance(entry, dict): continue
+                it = entry.get("it") if isinstance(entry.get("it"), dict) else {}
+                ek = str(entry.get("k") or "")
+                is_mov = (it.get("t") in ("movies", "movie")) or ek.startswith("movies:")
+                if not is_mov: continue
+                sid = str(it.get("id") or (ek.split(":", 1)[1] if ":" in ek else ""))
+                if not sid or not re.match(r"^[\w-]+$", sid): continue
+                ext = str(it.get("ext") or "mp4").lstrip(".") or "mp4"
+                if not re.match(r"^[A-Za-z0-9]{1,8}$", ext): ext = "mp4"
+                mylist_movies.append((float(entry.get("ts") or 0), {
+                    "kind": "movie", "sid": sid, "ext": ext,
+                    "title": str(it.get("n") or sid)[:160], "subtitle": "My List",
+                    "poster": str(it.get("img") or "")[:500], "item_id": sid,
+                    "season": None, "episode": None,
+                }))
+    cands = []
+    seen = set()
+    # 1. Next N unwatched episodes for in-progress series (most recently watched first)
+    for ser_id, info in sorted(series_prog.items(), key=lambda kv: -kv[1]["ts"]):
+        eps = info.get("episodes_hint") or series_fetcher(ser_id) or []
+        picked = 0
+        for ep in eps:
+            if not isinstance(ep, dict) or not ep.get("id"): continue
+            s_i = int(ep.get("season") or 1); e_i = int(ep.get("episode") or 0)
+            if (s_i, e_i) < (info["season"], info["episode"]): continue
+            if info["finished"] and (s_i, e_i) == (info["season"], info["episode"]): continue
+            sid = str(ep["id"]); ext = str(ep.get("ext") or "mp4").lstrip(".") or "mp4"
+            if not re.match(r"^[\w-]+$", sid) or not re.match(r"^[A-Za-z0-9]{1,8}$", ext): continue
+            _, key = dl_key_for("series", sid, ext)
+            if key in seen: continue
+            seen.add(key)
+            cands.append({
+                "kind": "series", "sid": sid, "ext": ext,
+                "title": info["title"], "subtitle": "S%02dE%02d" % (s_i, e_i),
+                "poster": info["poster"], "item_id": ser_id,
+                "season": s_i, "episode": e_i,
+            })
+            picked += 1
+            if picked >= CFG["prefetch_next_eps"]: break
+    # 2. Unwatched My List movies (most recently added first)
+    for _, mov in sorted(mylist_movies, key=lambda x: -x[0]):
+        if mov["sid"] in watched_movies: continue
+        _, key = dl_key_for("movie", mov["sid"], mov["ext"])
+        if key in seen: continue
+        seen.add(key)
+        cands.append(mov)
+    return cands
+
+async def prefetch_run_once(force=False, series_fetcher=None):
+    if not force and not CFG["overnight_prefetch"]: return 0
+    if not force and (STATE["live"] or STATE["vod"] or now() - ACT["t"] < CFG["prefetch_quiet"]): return 0
+    if not SPOOL["on"] or not spool_ready(): return 0
+    bk = bk_read()
+    if not bk: return 0
+    # Respect spool_cap_mb headroom
+    st = dl_storage()
+    if st["dl_mb"] >= SPOOL["cap_mb"] * 0.9: return 0
+    loop = asyncio.get_running_loop()
+    try:
+        cands = await loop.run_in_executor(None, prefetch_candidates_from_backup, bk, series_fetcher)
+    except Exception as e:
+        PREFETCH["last_error"] = err(e); return 0
+    added = 0
+    for c in cands:
+        if added >= CFG["prefetch_max_items"]: break
+        rpath, key = dl_key_for(c["kind"], c["sid"], c["ext"])
+        if key in DL["by_key"]: continue
+        it = {
+            "key": key, "kind": c["kind"], "sid": c["sid"], "ext": c["ext"], "rpath": rpath,
+            "title": str(c.get("title") or c["sid"])[:160],
+            "subtitle": str(c.get("subtitle") or "")[:160],
+            "poster": str(c.get("poster") or "")[:500],
+            "item_id": str(c.get("item_id") or c["sid"])[:64],
+            "season": c.get("season"), "episode": c.get("episode"),
+            "state": "queued", "note": "Overnight prefetch", "bytes": 0, "size": 0, "error": "",
+            "added_at": time.time(), "done_at": 0,
+        }
+        dl_sync_spool(it)
+        if it["state"] == "ready": continue   # already completely cached on disk
+        DL["items"].append(it); DL["by_key"][key] = it; added += 1
+    PREFETCH["last_run"] = time.time(); PREFETCH["last_added"] = added; PREFETCH["queued"] += added; PREFETCH["last_error"] = ""
+    if added:
+        dl_save(); dl_wake()
+        log("prefetch: queued %d overnight item(s)" % added)
+    return added
+
+async def prefetch_loop():
+    while True:
+        try:
+            await asyncio.sleep(60)
+            if not CFG["overnight_prefetch"]: continue
+            if not prefetch_in_window(): continue
+            if time.time() - PREFETCH["last_run"] < 43200: continue   # at most once per night
+            if STATE["live"] or STATE["vod"] or now() - ACT["t"] < CFG["prefetch_quiet"]: continue
+            await prefetch_run_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            PREFETCH["last_error"] = err(e); log("prefetch loop error:", err(e)); await asyncio.sleep(60)
+
+def prefetch_status():
+    return {
+        "enabled": CFG["overnight_prefetch"],
+        "window": prefetch_window_str(),
+        "last_run": PREFETCH["last_run"] or None,
+        "queued": PREFETCH["queued"],
+    }
+
 # ---------------------------------------------------------------- HTTP front
 async def handle(r, w):
     tune(w)
@@ -2009,14 +2627,17 @@ def status():
         s["vod"] = {"file": redact(V.path), "clients": V.clients, "ahead_mb": round(ahead / 1048576, 1), "size_mb": round((V.size or 0) / 1048576, 1),
                     "send_mbps": round(V.send_rate * 8 / 1e6, 2), "intake_mbps": round(V.intake_rate * 8 / 1e6, 2), "cushion_s": round(ahead / V.cons_rate, 1) if V.cons_rate > 20000 else None,
                     "play_mbps": round(V.cons_rate * 8 / 1e6, 2), "reconnects": V.reconnects, "restarts": V.restarts, "window_mb": round((V.we - V.ws) / 1048576, 1),
-                    "detours": V.detours, "probe_hits": V.pin_hits, "pins_mb": round(sum(len(d) for _, d in V.pins) / 1048576, 1), "host": V.host % (1 + len(CFG["alts"]))}
+                    "detours": V.detours, "probe_hits": V.pin_hits, "pins_mb": round(sum(len(d) for _, d in V.pins) / 1048576, 1), "host": V.host % (1 + len(CFG["alts"])),
+                    "source": V.source, "caching_on_pause": V.caching_on_pause()}
         s["vod"].update(vod_state(V, ahead))
     s["spool"] = {"on": SPOOL["on"], "ok": SPOOL["ok"], "used_mb": SPOOL["used_mb"], "cap_mb": SPOOL["cap_mb"], "per_title_mb": SPOOL["mb"], "titles": SPOOL["titles"], "errors": SPOOL["errors"], "err": SPOOL["err"][:120], "evicted": SPOOL["evicted"]}
     s["dl"] = dl_summary()
     s["dl"]["auth_saved"] = bool(dl_acct())
+    s["debrid"] = rd_status()
+    s["prefetch"] = prefetch_status()
     s["hosts"] = {"active": host_active_name(), "total": len(host_list()), "bad": sum(1 for t in HOST_STATE["bad_until"].values() if t > now())}
     s["missing"] = [k for k, v in MISSING.items() if time.time() - v < 3600][-10:]
-    s["config"]["effective"] = {"ring_mb": CFG["ring_mb"], "vod_ahead_mb": CFG["vod_ahead_mb"], "vod_back_mb": CFG["vod_back_mb"], "mem_cap_mb": CFG["mem_cap_mb"], "seek_debounce": CFG["seek_debounce"], "alt_hosts": len(CFG["alts"]), "live_min_mb": round(CFG["live_min"] / 1048576, 1), "outage_s": CFG["outage_s"], "target_s": CFG["target_s"], "spool_mb": SPOOL["mb"], "spool_cap_mb": SPOOL["cap_mb"]}
+    s["config"]["effective"] = {"ring_mb": CFG["ring_mb"], "vod_ahead_mb": CFG["vod_ahead_mb"], "vod_back_mb": CFG["vod_back_mb"], "mem_cap_mb": CFG["mem_cap_mb"], "seek_debounce": CFG["seek_debounce"], "alt_hosts": len(CFG["alts"]), "live_min_mb": round(CFG["live_min"] / 1048576, 1), "outage_s": CFG["outage_s"], "target_s": CFG["target_s"], "spool_mb": SPOOL["mb"], "spool_cap_mb": SPOOL["cap_mb"], "cache_on_pause": CFG["cache_on_pause"]}
     return s
 
 async def lagmon():
@@ -2063,6 +2684,7 @@ async def reaper():
         if len(last) > 8: last = {k: v for k, v in last.items() if k in (id(STATE["live"]), id(STATE["vod"]))}
         for k in ("live", "vod"):
             X = STATE[k]
+            if k == "vod" and X and X.caching_on_pause(): continue   # 4.23.0: always-cache-on-pause keeps banking VOD spool to NAS disk
             if X and X.clients <= 0 and now() - X.idle_since > (CFG["vod_idle"] if k == "vod" else CFG["idle"]) and now() > getattr(X, "hold_until", 0):   # 4.20.0: /vod/hold keeps a title filling while the TV waits
                 async with GATE:
                     if STATE[k] is X and X.clients <= 0:
@@ -2078,6 +2700,7 @@ async def main():
     asyncio.ensure_future(reaper())
     asyncio.ensure_future(lagmon())
     dl_load(); asyncio.ensure_future(dl_loop())
+    if CFG["overnight_prefetch"]: asyncio.ensure_future(prefetch_loop())
     if CFG["chk"]: chk_load(); asyncio.ensure_future(chk_loop())
     async with srv: await srv.serve_forever()
 

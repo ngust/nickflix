@@ -1,0 +1,974 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-27T22:30:00-07:00",
+  "window": {
+    "from": "2026-12-27",
+    "to": "2027-02-28"
+  },
+  "schema": {
+    "id": "unique slug",
+    "title": "event name",
+    "subtitle": "short description",
+    "category": "combat|olympics|sports|motorsport|racquet_golf|holiday|awards|music|space|special",
+    "badge": "short badge text shown on the card",
+    "start_iso": "ISO 8601 with UTC offset; date only (YYYY-MM-DD) when time_tba is true",
+    "end_iso": "ISO 8601 end (or last day for multi-day events)",
+    "time_tba": "optional true when the start time has not been announced",
+    "channels": "US/Canadian broadcaster hints used to find matching IPTV channels",
+    "major": "true = show in the Major Events tab"
+  },
+  "events": [
+    {
+      "id": "wjc-2027-svk-usa",
+      "title": "World Juniors: Slovakia vs United States",
+      "subtitle": "2027 IIHF World Junior Championship · Red Deer",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-28T15:30:00-05:00",
+      "end_iso": "2026-12-28T18:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": false
+    },
+    {
+      "id": "wjc-2027-can-lat",
+      "title": "World Juniors: Canada vs Latvia",
+      "subtitle": "2027 IIHF World Junior Championship · Rogers Place, Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-28T18:00:00-05:00",
+      "end_iso": "2026-12-28T20:30:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-sui-cze",
+      "title": "World Juniors: Switzerland vs Czechia",
+      "subtitle": "2027 IIHF World Junior Championship · Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-29T13:00:00-05:00",
+      "end_iso": "2026-12-29T15:30:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": false
+    },
+    {
+      "id": "wjc-2027-fin-usa",
+      "title": "World Juniors: Finland vs United States",
+      "subtitle": "2027 IIHF World Junior Championship · Red Deer",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-29T15:30:00-05:00",
+      "end_iso": "2026-12-29T18:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": false
+    },
+    {
+      "id": "wjc-2027-nor-can",
+      "title": "World Juniors: Norway vs Canada",
+      "subtitle": "2027 IIHF World Junior Championship · Rogers Place, Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-29T18:00:00-05:00",
+      "end_iso": "2026-12-29T20:30:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-swe-ger",
+      "title": "World Juniors: Sweden vs Germany",
+      "subtitle": "2027 IIHF World Junior Championship · Red Deer",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-29T20:30:00-05:00",
+      "end_iso": "2026-12-29T23:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": false
+    },
+    {
+      "id": "wjc-2027-nor-lat",
+      "title": "World Juniors: Norway vs Latvia",
+      "subtitle": "2027 IIHF World Junior Championship · Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-30T14:00:00-05:00",
+      "end_iso": "2026-12-30T16:30:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": false
+    },
+    {
+      "id": "wjc-2027-ger-svk",
+      "title": "World Juniors: Germany vs Slovakia",
+      "subtitle": "2027 IIHF World Junior Championship · Red Deer",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-30T17:30:00-05:00",
+      "end_iso": "2026-12-30T20:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": false
+    },
+    {
+      "id": "cfp-fiesta-bowl-qf",
+      "title": "CFP Quarterfinal: Fiesta Bowl · Miami vs Utah",
+      "subtitle": "No. 7 Miami vs No. 2 Utah · Glendale",
+      "category": "sports",
+      "badge": "🏈 College Football",
+      "start_iso": "2026-12-30T19:30:00-05:00",
+      "end_iso": "2026-12-30T23:30:00-05:00",
+      "channels": [
+        "TNT",
+        "TRUTV"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-lat-sui",
+      "title": "World Juniors: Latvia vs Switzerland",
+      "subtitle": "2027 IIHF World Junior Championship · Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-31T13:00:00-05:00",
+      "end_iso": "2026-12-31T15:30:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": false
+    },
+    {
+      "id": "wjc-2027-fin-svk",
+      "title": "World Juniors: Finland vs Slovakia",
+      "subtitle": "2027 IIHF World Junior Championship · Red Deer",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-31T15:30:00-05:00",
+      "end_iso": "2026-12-31T18:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": false
+    },
+    {
+      "id": "wjc-2027-cze-can",
+      "title": "World Juniors: Czechia vs Canada",
+      "subtitle": "2027 IIHF World Junior Championship · Rogers Place, Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-31T18:00:00-05:00",
+      "end_iso": "2026-12-31T20:30:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "nhl-winter-classic-2027",
+      "title": "NHL Winter Classic: Colorado Avalanche at Utah Mammoth",
+      "subtitle": "Outdoor game · Rice-Eccles Stadium, Salt Lake City",
+      "category": "sports",
+      "badge": "🏒 NHL",
+      "start_iso": "2026-12-31T18:00:00-05:00",
+      "end_iso": "2026-12-31T21:00:00-05:00",
+      "channels": [
+        "TNT",
+        "SN"
+      ],
+      "major": true
+    },
+    {
+      "id": "nye-rockin-eve-2027",
+      "title": "Dick Clark's New Year's Rockin' Eve 2027",
+      "subtitle": "Live from Times Square, hosted by Ryan Seacrest",
+      "category": "holiday",
+      "badge": "🎉 Holiday",
+      "start_iso": "2026-12-31T20:00:00-05:00",
+      "end_iso": "2027-01-01T01:30:00-05:00",
+      "channels": [
+        "ABC",
+        "CITYTV"
+      ],
+      "major": true
+    },
+    {
+      "id": "nye-cnn-live-2027",
+      "title": "CNN New Year's Eve Live with Anderson Cooper & Andy Cohen",
+      "subtitle": "Live from Times Square",
+      "category": "holiday",
+      "badge": "🎉 Holiday",
+      "start_iso": "2026-12-31T20:00:00-05:00",
+      "end_iso": "2027-01-01T00:30:00-05:00",
+      "channels": [
+        "CNN"
+      ],
+      "major": true
+    },
+    {
+      "id": "nye-cbc-countdown-2027",
+      "title": "CBC Cross-Canada Countdown Live!",
+      "subtitle": "New Year's Eve across Canada's time zones",
+      "category": "holiday",
+      "badge": "🎉 Holiday",
+      "start_iso": "2026-12-31T20:00:00-05:00",
+      "end_iso": "2027-01-01T02:30:00-05:00",
+      "channels": [
+        "CBC"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-usa-swe",
+      "title": "World Juniors: United States vs Sweden",
+      "subtitle": "2027 IIHF World Junior Championship · Red Deer",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2026-12-31T20:30:00-05:00",
+      "end_iso": "2026-12-31T23:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "nye-bye-bye-2026",
+      "title": "Bye Bye 2026",
+      "subtitle": "Radio-Canada's year-end comedy revue (51st edition)",
+      "category": "holiday",
+      "badge": "🎉 Holiday",
+      "start_iso": "2026-12-31T23:00:00-05:00",
+      "end_iso": "2027-01-01T01:00:00-05:00",
+      "channels": [
+        "ICI",
+        "RADIO-CANADA"
+      ],
+      "major": false
+    },
+    {
+      "id": "rose-parade-2027",
+      "title": "138th Rose Parade",
+      "subtitle": "Tournament of Roses Parade, Pasadena",
+      "category": "holiday",
+      "badge": "🎉 Holiday",
+      "start_iso": "2027-01-01T08:00:00-08:00",
+      "end_iso": "2027-01-01T10:30:00-08:00",
+      "channels": [
+        "ABC",
+        "NBC",
+        "FOX",
+        "CNN"
+      ],
+      "major": true
+    },
+    {
+      "id": "vienna-new-year-concert-2027",
+      "title": "Vienna New Year's Concert 2027",
+      "subtitle": "Vienna Philharmonic live from the Musikverein (live broadcast)",
+      "category": "music",
+      "badge": "🎵 Live Music",
+      "start_iso": "2027-01-01T11:15:00+01:00",
+      "end_iso": "2027-01-01T13:45:00+01:00",
+      "channels": [
+        "BBC",
+        "PBS"
+      ],
+      "major": false
+    },
+    {
+      "id": "cfp-cotton-bowl-qf",
+      "title": "CFP Quarterfinal: Cotton Bowl · Iowa vs Notre Dame",
+      "subtitle": "No. 11 Iowa vs No. 3 Notre Dame · Arlington",
+      "category": "sports",
+      "badge": "🏈 College Football",
+      "start_iso": "2027-01-01T12:00:00-05:00",
+      "end_iso": "2027-01-01T16:00:00-05:00",
+      "channels": [
+        "TNT"
+      ],
+      "major": true
+    },
+    {
+      "id": "cfp-peach-bowl-qf",
+      "title": "CFP Quarterfinal: Peach Bowl · BYU vs Georgia",
+      "subtitle": "No. 8 BYU vs No. 1 Georgia · Atlanta",
+      "category": "sports",
+      "badge": "🏈 College Football",
+      "start_iso": "2027-01-01T16:00:00-05:00",
+      "end_iso": "2027-01-01T20:00:00-05:00",
+      "channels": [
+        "ABC",
+        "ESPN"
+      ],
+      "major": true
+    },
+    {
+      "id": "cfp-rose-bowl-qf",
+      "title": "CFP Quarterfinal: Rose Bowl · Texas vs Wake Forest",
+      "subtitle": "No. 5 Texas vs No. 4 Wake Forest · Pasadena",
+      "category": "sports",
+      "badge": "🏈 College Football",
+      "start_iso": "2027-01-01T20:00:00-05:00",
+      "end_iso": "2027-01-02T00:00:00-05:00",
+      "channels": [
+        "ESPN"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-qf1",
+      "title": "World Juniors Quarterfinal 1",
+      "subtitle": "2027 IIHF World Junior Championship · Red Deer",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2027-01-02T13:00:00-05:00",
+      "end_iso": "2027-01-02T15:30:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-qf2",
+      "title": "World Juniors Quarterfinal 2",
+      "subtitle": "2027 IIHF World Junior Championship · Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2027-01-02T15:30:00-05:00",
+      "end_iso": "2027-01-02T18:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-qf3",
+      "title": "World Juniors Quarterfinal 3",
+      "subtitle": "2027 IIHF World Junior Championship · Red Deer",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2027-01-02T18:00:00-05:00",
+      "end_iso": "2027-01-02T20:30:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-qf4",
+      "title": "World Juniors Quarterfinal 4",
+      "subtitle": "2027 IIHF World Junior Championship · Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2027-01-02T20:30:00-05:00",
+      "end_iso": "2027-01-02T23:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "critics-choice-awards-2027",
+      "title": "32nd Critics Choice Awards",
+      "subtitle": "Film & TV awards · hosted by Janelle James",
+      "category": "awards",
+      "badge": "🏆 Awards",
+      "start_iso": "2027-01-03T19:00:00-05:00",
+      "end_iso": "2027-01-03T22:00:00-05:00",
+      "channels": [
+        "E!",
+        "USA"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-sf1",
+      "title": "World Juniors Semifinal 1",
+      "subtitle": "2027 IIHF World Junior Championship · Rogers Place, Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2027-01-04T16:30:00-05:00",
+      "end_iso": "2027-01-04T19:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-sf2",
+      "title": "World Juniors Semifinal 2",
+      "subtitle": "2027 IIHF World Junior Championship · Rogers Place, Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2027-01-04T20:30:00-05:00",
+      "end_iso": "2027-01-04T23:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "wjc-2027-bronze",
+      "title": "World Juniors Bronze Medal Game",
+      "subtitle": "2027 IIHF World Junior Championship · Rogers Place, Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2027-01-05T16:30:00-05:00",
+      "end_iso": "2027-01-05T19:00:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": false
+    },
+    {
+      "id": "wjc-2027-gold",
+      "title": "World Juniors Gold Medal Game",
+      "subtitle": "2027 IIHF World Junior Championship · Rogers Place, Edmonton",
+      "category": "olympics",
+      "badge": "🏒 World Juniors",
+      "start_iso": "2027-01-05T20:30:00-05:00",
+      "end_iso": "2027-01-05T23:30:00-05:00",
+      "channels": [
+        "TSN",
+        "RDS",
+        "NHL NETWORK"
+      ],
+      "major": true
+    },
+    {
+      "id": "boxing-serrano-falzon",
+      "title": "Boxing: Amanda Serrano vs Skye Falzon",
+      "subtitle": "Unified featherweight world title · San Juan (7 p.m. local)",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-01-09",
+      "end_iso": "2027-01-09",
+      "channels": [
+        "DAZN"
+      ],
+      "major": false,
+      "time_tba": true
+    },
+    {
+      "id": "supercross-anaheim-1-2027",
+      "title": "Supercross: Anaheim 1 (Season Opener)",
+      "subtitle": "Monster Energy AMA Supercross Round 1",
+      "category": "motorsport",
+      "badge": "🏁 Motorsport",
+      "start_iso": "2027-01-09T19:00:00-05:00",
+      "end_iso": "2027-01-09T22:00:00-05:00",
+      "channels": [
+        "NBCSN",
+        "PEACOCK"
+      ],
+      "major": false
+    },
+    {
+      "id": "golden-globes-2027",
+      "title": "Golden Globe Awards 2027",
+      "subtitle": "84th Golden Globes",
+      "category": "awards",
+      "badge": "🏆 Awards",
+      "start_iso": "2027-01-10T19:30:00-05:00",
+      "end_iso": "2027-01-10T22:30:00-05:00",
+      "channels": [
+        "CBS",
+        "PARAMOUNT+"
+      ],
+      "major": true
+    },
+    {
+      "id": "cfp-orange-bowl-sf",
+      "title": "CFP Semifinal: Orange Bowl",
+      "subtitle": "College Football Playoff semifinal · Miami Gardens",
+      "category": "sports",
+      "badge": "🏈 College Football",
+      "start_iso": "2027-01-14T19:30:00-05:00",
+      "end_iso": "2027-01-14T23:30:00-05:00",
+      "channels": [
+        "TNT",
+        "TRUTV"
+      ],
+      "major": true
+    },
+    {
+      "id": "cfp-sugar-bowl-sf",
+      "title": "CFP Semifinal: Sugar Bowl",
+      "subtitle": "College Football Playoff semifinal · New Orleans",
+      "category": "sports",
+      "badge": "🏈 College Football",
+      "start_iso": "2027-01-15T19:30:00-05:00",
+      "end_iso": "2027-01-15T23:30:00-05:00",
+      "channels": [
+        "ABC",
+        "ESPN"
+      ],
+      "major": true
+    },
+    {
+      "id": "nfl-wild-card-2027",
+      "title": "NFL Playoffs: Wild Card Weekend",
+      "subtitle": "First Wild Card game · Jan 16–18",
+      "category": "sports",
+      "badge": "🏈 NFL",
+      "start_iso": "2027-01-16T16:30:00-05:00",
+      "end_iso": "2027-01-18T23:30:00-05:00",
+      "channels": [
+        "CBS",
+        "FOX",
+        "NBC",
+        "ABC",
+        "ESPN"
+      ],
+      "major": true
+    },
+    {
+      "id": "australian-open-2027-start",
+      "title": "Australian Open 2027: Main Draw Begins",
+      "subtitle": "First-round matches · Melbourne Park",
+      "category": "racquet_golf",
+      "badge": "🎾 Tennis",
+      "start_iso": "2027-01-16T19:00:00-05:00",
+      "end_iso": "2027-01-17T05:00:00-05:00",
+      "channels": [
+        "ESPN",
+        "TSN"
+      ],
+      "major": true
+    },
+    {
+      "id": "ufc-fn-rodriguez-garcia",
+      "title": "UFC Fight Night: Rodriguez vs Garcia",
+      "subtitle": "Featherweight · Dallas · main card 8 p.m. ET",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-01-16T20:00:00-05:00",
+      "end_iso": "2027-01-16T23:00:00-05:00",
+      "channels": [
+        "PARAMOUNT+",
+        "UFC"
+      ],
+      "major": true
+    },
+    {
+      "id": "nfl-divisional-2027",
+      "title": "NFL Playoffs: Divisional Round",
+      "subtitle": "First Divisional game · Jan 23–24",
+      "category": "sports",
+      "badge": "🏈 NFL",
+      "start_iso": "2027-01-23T16:30:00-05:00",
+      "end_iso": "2027-01-24T23:00:00-05:00",
+      "channels": [
+        "CBS",
+        "FOX",
+        "NBC"
+      ],
+      "major": true
+    },
+    {
+      "id": "ufc-fn-brady-bonfim",
+      "title": "UFC Fight Night: Brady vs Bonfim",
+      "subtitle": "Welterweight · Las Vegas · main card 8 p.m. ET",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-01-23T20:00:00-05:00",
+      "end_iso": "2027-01-23T23:00:00-05:00",
+      "channels": [
+        "PARAMOUNT+",
+        "UFC"
+      ],
+      "major": false
+    },
+    {
+      "id": "cfp-national-championship-2027",
+      "title": "CFP National Championship",
+      "subtitle": "Allegiant Stadium, Las Vegas",
+      "category": "sports",
+      "badge": "🏈 College Football",
+      "start_iso": "2027-01-25T19:30:00-05:00",
+      "end_iso": "2027-01-25T23:30:00-05:00",
+      "channels": [
+        "ABC",
+        "ESPN"
+      ],
+      "major": true
+    },
+    {
+      "id": "euro-figure-skating-2027",
+      "title": "European Figure Skating Championships 2027",
+      "subtitle": "ISU championships · Lausanne, Jan 27–31",
+      "category": "olympics",
+      "badge": "🏅 Figure Skating",
+      "start_iso": "2027-01-27",
+      "end_iso": "2027-01-31",
+      "channels": [
+        "EUROSPORT",
+        "CBC"
+      ],
+      "major": false,
+      "time_tba": true
+    },
+    {
+      "id": "x-games-aspen-2027",
+      "title": "X Games Aspen 2027",
+      "subtitle": "Big Air finals open the weekend · Buttermilk, Jan 29–31",
+      "category": "olympics",
+      "badge": "🏂 X Games",
+      "start_iso": "2027-01-29T17:15:00-07:00",
+      "end_iso": "2027-01-31T19:30:00-07:00",
+      "channels": [
+        "ESPN",
+        "ABC"
+      ],
+      "major": true
+    },
+    {
+      "id": "australian-open-2027-womens-final",
+      "title": "Australian Open 2027: Women's Singles Final",
+      "subtitle": "Melbourne Park",
+      "category": "racquet_golf",
+      "badge": "🎾 Tennis",
+      "start_iso": "2027-01-30T03:00:00-05:00",
+      "end_iso": "2027-01-30T06:30:00-05:00",
+      "channels": [
+        "ESPN",
+        "TSN"
+      ],
+      "major": true
+    },
+    {
+      "id": "rolex-24-daytona-2027",
+      "title": "Rolex 24 at Daytona",
+      "subtitle": "IMSA endurance race · green flag 1:40 p.m. ET",
+      "category": "motorsport",
+      "badge": "🏁 Motorsport",
+      "start_iso": "2027-01-30T13:40:00-05:00",
+      "end_iso": "2027-01-31T13:40:00-05:00",
+      "channels": [
+        "NBC",
+        "NBCSN",
+        "PEACOCK"
+      ],
+      "major": true
+    },
+    {
+      "id": "boxing-dubois-parker",
+      "title": "Boxing: Daniel Dubois vs Joseph Parker",
+      "subtitle": "WBO heavyweight title · Manchester · broadcast 2 p.m. ET",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-01-30T14:00:00-05:00",
+      "end_iso": "2027-01-30T19:00:00-05:00",
+      "channels": [
+        "DAZN"
+      ],
+      "major": true
+    },
+    {
+      "id": "ufc-336-van-kape",
+      "title": "UFC 336: Van vs Kape",
+      "subtitle": "Flyweight title · Scotiabank Arena, Toronto · main card 8 p.m. ET",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-01-30T20:00:00-05:00",
+      "end_iso": "2027-01-30T23:30:00-05:00",
+      "channels": [
+        "PARAMOUNT+",
+        "UFC"
+      ],
+      "major": true
+    },
+    {
+      "id": "australian-open-2027-mens-final",
+      "title": "Australian Open 2027: Men's Singles Final",
+      "subtitle": "Melbourne Park",
+      "category": "racquet_golf",
+      "badge": "🎾 Tennis",
+      "start_iso": "2027-01-31T03:00:00-05:00",
+      "end_iso": "2027-01-31T07:00:00-05:00",
+      "channels": [
+        "ESPN",
+        "TSN"
+      ],
+      "major": true
+    },
+    {
+      "id": "nfl-nfc-championship-2027",
+      "title": "NFC Championship Game",
+      "subtitle": "NFL conference championship",
+      "category": "sports",
+      "badge": "🏈 NFL",
+      "start_iso": "2027-01-31T15:00:00-05:00",
+      "end_iso": "2027-01-31T18:30:00-05:00",
+      "channels": [
+        "FOX"
+      ],
+      "major": true
+    },
+    {
+      "id": "nfl-afc-championship-2027",
+      "title": "AFC Championship Game",
+      "subtitle": "NFL conference championship",
+      "category": "sports",
+      "badge": "🏈 NFL",
+      "start_iso": "2027-01-31T18:30:00-05:00",
+      "end_iso": "2027-01-31T22:00:00-05:00",
+      "channels": [
+        "CBS"
+      ],
+      "major": true
+    },
+    {
+      "id": "ufc-fn-salkilld-saint-denis",
+      "title": "UFC Fight Night: Salkilld vs Saint Denis",
+      "subtitle": "Lightweight · Sydney",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-02-06",
+      "end_iso": "2027-02-06",
+      "channels": [
+        "PARAMOUNT+",
+        "UFC"
+      ],
+      "major": false,
+      "time_tba": true
+    },
+    {
+      "id": "boxing-garcia-lopez",
+      "title": "Boxing: Ryan Garcia vs Teofimo Lopez",
+      "subtitle": "WBC welterweight title · MGM Grand, Las Vegas",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-02-06",
+      "end_iso": "2027-02-06",
+      "channels": [
+        "DAZN"
+      ],
+      "major": true,
+      "time_tba": true
+    },
+    {
+      "id": "wwe-royal-rumble-2027",
+      "title": "WWE Royal Rumble 2027",
+      "subtitle": "40th Royal Rumble · State Farm Stadium, Glendale",
+      "category": "combat",
+      "badge": "🥊 Wrestling",
+      "start_iso": "2027-02-06",
+      "end_iso": "2027-02-06",
+      "channels": [
+        "ESPN"
+      ],
+      "major": true,
+      "time_tba": true
+    },
+    {
+      "id": "aew-dynasty-2027",
+      "title": "AEW Dynasty 2027",
+      "subtitle": "AEW pay-per-view · Liverpool",
+      "category": "combat",
+      "badge": "🥊 Wrestling",
+      "start_iso": "2027-02-07",
+      "end_iso": "2027-02-07",
+      "channels": [
+        "AEW",
+        "PPV"
+      ],
+      "major": false,
+      "time_tba": true
+    },
+    {
+      "id": "grammy-awards-2027",
+      "title": "Grammy Awards 2027",
+      "subtitle": "69th Grammys · Crypto.com Arena, Los Angeles",
+      "category": "awards",
+      "badge": "🏆 Awards",
+      "start_iso": "2027-02-07T19:00:00-05:00",
+      "end_iso": "2027-02-07T22:30:00-05:00",
+      "channels": [
+        "ABC"
+      ],
+      "major": true
+    },
+    {
+      "id": "four-continents-2027",
+      "title": "Four Continents Figure Skating Championships 2027",
+      "subtitle": "ISU championships · Almaty, Feb 9–14",
+      "category": "olympics",
+      "badge": "🏅 Figure Skating",
+      "start_iso": "2027-02-09",
+      "end_iso": "2027-02-14",
+      "channels": [
+        "CBC",
+        "EUROSPORT"
+      ],
+      "major": false,
+      "time_tba": true
+    },
+    {
+      "id": "ufc-fn-pyfer-nickal",
+      "title": "UFC Fight Night: Pyfer vs Nickal",
+      "subtitle": "Middleweight · Cleveland",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-02-13",
+      "end_iso": "2027-02-13",
+      "channels": [
+        "PARAMOUNT+",
+        "UFC"
+      ],
+      "major": false,
+      "time_tba": true
+    },
+    {
+      "id": "super-bowl-lxi",
+      "title": "Super Bowl LXI",
+      "subtitle": "SoFi Stadium, Inglewood · halftime show",
+      "category": "sports",
+      "badge": "🏈 NFL",
+      "start_iso": "2027-02-14T18:30:00-05:00",
+      "end_iso": "2027-02-14T22:30:00-05:00",
+      "channels": [
+        "ABC",
+        "ESPN",
+        "CTV",
+        "TSN"
+      ],
+      "major": true
+    },
+    {
+      "id": "ufc-337-strickland-imavov",
+      "title": "UFC 337: Strickland vs Imavov",
+      "subtitle": "Middleweight title · Orlando",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-02-20",
+      "end_iso": "2027-02-20",
+      "channels": [
+        "PARAMOUNT+",
+        "UFC"
+      ],
+      "major": true,
+      "time_tba": true
+    },
+    {
+      "id": "nhl-stadium-series-2027",
+      "title": "NHL Stadium Series: Vegas Golden Knights at Dallas Stars",
+      "subtitle": "Outdoor game · AT&T Stadium, Arlington",
+      "category": "sports",
+      "badge": "🏒 NHL",
+      "start_iso": "2027-02-20",
+      "end_iso": "2027-02-20",
+      "channels": [
+        "ABC",
+        "SN"
+      ],
+      "major": true,
+      "time_tba": true
+    },
+    {
+      "id": "daytona-500-2027",
+      "title": "Daytona 500",
+      "subtitle": "69th running · green flag 2:30 p.m. ET",
+      "category": "motorsport",
+      "badge": "🏁 Motorsport",
+      "start_iso": "2027-02-21T14:30:00-05:00",
+      "end_iso": "2027-02-21T18:30:00-05:00",
+      "channels": [
+        "FOX"
+      ],
+      "major": true
+    },
+    {
+      "id": "nba-all-star-game-2027",
+      "title": "NBA All-Star Game 2027",
+      "subtitle": "Phoenix · All-Star Weekend Feb 19–21",
+      "category": "sports",
+      "badge": "🏀 NBA",
+      "start_iso": "2027-02-21T20:00:00-05:00",
+      "end_iso": "2027-02-21T23:00:00-05:00",
+      "channels": [
+        "NBC",
+        "PEACOCK",
+        "TSN",
+        "SN"
+      ],
+      "major": true
+    },
+    {
+      "id": "boxing-ennis-kelly",
+      "title": "Boxing: Jaron Ennis vs Josh Kelly",
+      "subtitle": "WBA, WBO & IBF super welterweight titles · Atlanta",
+      "category": "combat",
+      "badge": "🥊 Combat",
+      "start_iso": "2027-02-27",
+      "end_iso": "2027-02-27",
+      "channels": [
+        "DAZN"
+      ],
+      "major": true,
+      "time_tba": true
+    },
+    {
+      "id": "actor-awards-2027",
+      "title": "Actor Awards 2027 (SAG-AFTRA)",
+      "subtitle": "Hosted by Keke Palmer · streamed on Netflix",
+      "category": "awards",
+      "badge": "🏆 Awards",
+      "start_iso": "2027-02-28T20:00:00-05:00",
+      "end_iso": "2027-02-28T23:00:00-05:00",
+      "channels": [
+        "NETFLIX"
+      ],
+      "major": false
+    }
+  ]
+}

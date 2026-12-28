@@ -145,7 +145,7 @@ try:
         pg.screenshot(path=SHOTS + "/t424_movie_page.png")
         ev("()=>n4MoreOpen(D.item)"); sl(2)
         mt = ev("()=>document.getElementById('nf-more').innerText")
-        chk("More Info (movie): director, writers, cast, rating, runtime, certification, genres", "Michael Mann" in mt and "Writers" in mt and "Robert De Niro" in mt and "IMDb" in mt and "8.3" in mt and "TMDB" in mt and "2h 50m" in mt and "R" in mt and "Crime" in mt and "1995" in mt, mt[:500])
+        chk("More Info (movie): director, writers, cast, rating, runtime, certification, genres", "Michael Mann" in mt and "Writers" in mt and "Robert De Niro" in mt and "IMDb" in mt and "8.3" in mt and "TMDB" not in mt and "2h 50m" in mt and "R" in mt and "Crime" in mt and "1995" in mt, mt[:500])
         pg.screenshot(path=SHOTS + "/t424_moreinfo_movie.png")
         ev("()=>detailsKey('back')"); sl(0.2); ev("()=>closeDetails()"); sl(0.3)
         # More Info with nothing found anywhere
@@ -161,7 +161,7 @@ try:
         ev("()=>{var s=document.createElement('style');s.textContent='object,embed{visibility:hidden!important}#nf-fakevid{position:fixed;inset:0;z-index:55;background:url(http://bd.local/sein.jpg) center/cover}';document.head.appendChild(s);var d=document.createElement('div');d.id='nf-fakevid';document.getElementById('player').appendChild(d)}")
         ev("()=>playerKey('enter')"); sl(1.4)
         pz = ev("()=>[SC.paused,document.querySelector('#nf-scrub .n4-show').textContent,document.querySelector('#nf-scrub .n4-ep').textContent,document.querySelector('#nf-scrub .sc-ps').textContent,getComputedStyle(document.querySelector('#nf-scrub .n4-top')).display,document.querySelector('#nf-scrub .n4-desc').textContent]")
-        chk("pause screen: show name, 'S5:E2 \u00b7 The Puffy Shirt', time left, description", pz[0] and pz[1] == "Seinfeld" and pz[2] == "S5:E2  \u00b7  The Puffy Shirt" and "left" in pz[3] and pz[4] == "block" and len(pz[5]) > 20, pz)
+        chk("pause screen: show name, 'S5:E2 \u00b7 The Puffy Shirt', time left, description", pz[0] and pz[1] == "Seinfeld" and pz[2] == "S5:E2  \u00b7  The Puffy Shirt" and "Paused" in pz[3] and pz[4] == "block" and len(pz[5]) > 20, pz)
         chk("pause screen: key hints + Buffer screen chip + CC chip shown", ev("()=>[getComputedStyle(document.querySelector('#nf-scrub .n4-keys')).display,getComputedStyle(document.querySelector('#nf-scrub .n4-bc')).display,getComputedStyle(document.querySelector('#nf-scrub .sb-cc')).display]") == ["flex", "flex", "flex"])
         pg.screenshot(path=SHOTS + "/t424_pause.png")
         st0 = ev("()=>[webapis.avplay.getState(),AVLOG.length,webapis.avplay.getCurrentTime()]"); h0 = FP["holds"]

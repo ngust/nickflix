@@ -1,0 +1,25 @@
+/* NickFlix 4.30.0 - Downloads filter bar, show groups, resume progress. No backdrop blur. */
+.dl430-bar{flex:none;display:flex;align-items:center;gap:12px;margin-top:16px}
+.dl430-tab{display:flex;align-items:center;gap:10px;height:52px;padding:0 22px;border-radius:26px;background:#171923;border:3px solid rgba(255,255,255,.10);color:#c9cbd8;font-size:24px;font-weight:700;white-space:nowrap}
+.dl430-tab.sel{background:rgba(255,212,0,.14);border-color:rgba(255,212,0,.55);color:#fff}
+.dl430-tab.f,.dl430-act.f{border-color:#FFD400;background:#FFD400;color:#111}
+.dl430-n{display:inline-block;min-width:34px;padding:1px 9px;border-radius:14px;background:rgba(255,255,255,.12);color:#fff;font-size:20px;font-weight:800;text-align:center}
+.dl430-n.ok{background:#2ecc71;color:#06210f}
+.dl430-n.bad{background:#e5484d;color:#fff}
+.dl430-tab.f .dl430-n{background:#111;color:#FFD400}
+.dl430-gap{flex:1}
+.dl430-act{display:flex;align-items:center;height:52px;padding:0 22px;border-radius:12px;border:3px solid transparent;font-size:23px;font-weight:700;white-space:nowrap}
+.dl430-act.primary{background:#fff;color:#0b0b0f}
+.dl430-act.danger{background:rgba(180,45,50,.48);color:#ffdfe0}
+
+.dl-card.dl430-group{background:#181b27;border-left:7px solid #8b93b8}
+.dl-card.dl430-group.open{background:#1d2130}
+.dl-card.dl430-ep{margin-left:64px;background:#12141c}
+.dl430-badge{flex:none;padding:3px 12px;border-radius:14px;background:rgba(139,147,184,.22);color:#d6daf0;font-size:20px;font-weight:800}
+.dl430-se{flex:none;padding:3px 10px;border-radius:8px;background:rgba(255,255,255,.10);color:#e6e7ef;font-size:21px;font-weight:800;font-family:"NFMono",monospace}
+.dl430-watch{font-size:21px;font-weight:700;color:#ffd86b}
+.dl430-watch.done{color:#7df7ae}
+.dl-prog-fill.dl430-resume{background:#FFD400}
+.dl-prog-fill.dl430-done{background:#2ecc71}
+.dl430-empty{margin-top:80px}
+.dl-store-foot{color:#a9acbd}

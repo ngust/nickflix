@@ -1,0 +1,19 @@
+/* NickFlix 4.30.0 - general UI polish: readable secondary text, consistent gold focus, no blur added. */
+
+/* Low-contrast secondary text (#666-#888 on near-black) lifted to a readable grey */
+.rtitle .cnt,.rowmsg,.chip .cn,.ph-crumb,.ph-hint,.g-at,.tm-none{color:#a6a6b2}
+.search-q .ph,.pe-name .ph{color:#9a9aa6}
+.s2-hint,.s2-cd,.s2-pane .s-note,#modebar .mode-hint{color:#a4a4b0}
+.ap-rn{color:#9a9aa6}
+#lv-dock .lvd-cat,#lv-dock .lvd-hint,.lvp-num{color:#a6a6b2}
+
+/* Poster titles: slightly brighter so unfocused rows stay legible from the couch */
+.name{color:#cfcfd6}
+
+/* Top nav: the current section stays visible even when focus is elsewhere */
+.tab.active{background:rgba(255,255,255,.16);box-shadow:inset 0 -4px 0 #e50914}
+.tab.f{box-shadow:none}
+
+/* Downloads: storage footer + hint legibility */
+.dl-store-foot{color:#a9acbd}
+.dl-hint{color:#a0a3b5}

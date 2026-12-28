@@ -1,0 +1,37 @@
+/* NickFlix 4.30.0 - Live & Upcoming top filter bar, category badges & crisp remote focus
+   Zero backdrop-filter blur for snappy Tizen WebKit rendering. */
+
+#lg .nf430-h{margin-bottom:8px}
+#lg .nf430-bar{display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:4px 0}
+#lg .nf430-tab{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:7px;height:40px;padding:0 12px;border-radius:10px;background:rgba(255,255,255,.07);border:2px solid transparent;color:#bdbdc6;font:700 17px/1 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lg .nf430-tab.sel{background:rgba(255,212,0,.18);border-color:rgba(255,212,0,.55);color:#fff}
+#lg .nf430-tab.f{background:#FFD400;border-color:#FFD400;color:#000}
+#lg .nf430-live-n{display:inline-block;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:#e50914;color:#fff;font:800 14px/22px sans-serif;text-align:center}
+#lg .nf430-tab.f .nf430-live-n{background:#000;color:#FFD400}
+
+#lg .nf430-ev{height:92px}
+#lg .nf430-b{width:136px;padding:6px 8px}
+#lg .nf430-b.live{background:#e50914;color:#fff}
+#lg .nf430-b.live .ev4-bs{color:rgba(255,255,255,.88)}
+
+#lg .nf430-meta{display:flex;align-items:center;gap:10px;margin-top:5px;min-width:0;overflow:hidden}
+#lg .nf430-pill{flex:none;display:inline-block;padding:3px 9px;border-radius:6px;font:800 14px/1.2 sans-serif;letter-spacing:.3px;background:rgba(255,255,255,.12);color:#e4e4ec}
+#lg .nf430-pill.combat{background:rgba(229,9,20,.26);color:#ff9aa0}
+#lg .nf430-pill.olympics{background:rgba(56,189,248,.24);color:#9be7ff}
+#lg .nf430-pill.holiday{background:rgba(255,212,0,.24);color:#ffe875}
+#lg .nf430-pill.award{background:rgba(192,132,252,.26);color:#e2c3ff}
+#lg .nf430-pill.special{background:rgba(52,211,153,.22);color:#9ef2d0}
+#lg .nf430-ev.f .nf430-pill{background:rgba(0,0,0,.18);color:#111}
+
+#lg .nf430-ch,#lg .nf430-sub{flex:1;min-width:0;font:600 17px/1.2 sans-serif;color:#a8a8b4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lg .nf430-ev.f .nf430-ch,#lg .nf430-ev.f .nf430-sub{color:rgba(0,0,0,.78)}
+
+#lg .nf430-jump{height:92px}
+#lg .nf430-jic{flex:none;width:136px;text-align:center;font-size:40px;line-height:1;margin-right:16px}
+#lg .nf430-up{top:108px}
+
+/* 4.30.0 expanded categories */
+#lg .nf430-pill.motorsport{background:rgba(251,146,60,.24);color:#ffc79a}
+#lg .nf430-pill.racquet{background:rgba(163,230,53,.20);color:#d9f99d}
+#lg .nf430-pill.music{background:rgba(244,114,182,.24);color:#fbcfe8}
+#lg .nf430-pill.space{background:rgba(129,140,248,.26);color:#c7d2fe}

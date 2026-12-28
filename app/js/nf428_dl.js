@@ -114,7 +114,7 @@ function dlUpdateBadge() {
 function dlClearQueuedToast(readyItems) {
   var t = $("toast");
   if (!t || t.classList.contains("hidden")) return;
-  var m = /^Queued (.+) for download ahead$/.exec(t.textContent || "");
+  var m = /^Queued (.+?)(?: for download ahead| — downloads on NAS even with TV off)$/.exec(t.textContent || "");   /* 4.29 reworded the queued toast */
   if (!m) return;
   var stale = readyItems.some(function (it) {
     return m[1] === it.title || (it.subtitle && m[1].indexOf(it.title + " ") === 0);
@@ -127,6 +127,7 @@ function dlClearQueuedToast(readyItems) {
 
 function dlShowNotice(it) {
   if (typeof P === "object" && P && P.open) return;   /* never interrupt playback */
+  try { dlClearQueuedToast([it]); } catch (e) {}   /* 4.30: a ready notice always retires that title's stale "Queued" toast */
   var box = $("dl-notice");
   if (!box) return;
   box.textContent = "";

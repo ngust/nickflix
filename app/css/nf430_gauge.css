@@ -1,0 +1,10 @@
+/* NickFlix 4.30.0 - CSS reserve gauge for the reserve build and Buffer screen. No font glyphs, no blur. */
+#nfres .n430g-hide, #nfbuf .n430g-hide{visibility:hidden}
+#nfres .n430g, #nfbuf .n430g{position:absolute;width:118px;pointer-events:none;text-shadow:none}
+#nfres .n430g-cap, #nfbuf .n430g-cap{position:absolute;left:50%;top:0;width:46px;height:12px;margin-left:-23px;border-radius:6px 6px 2px 2px;background:#ffaf3f}
+#nfres .n430g-body, #nfbuf .n430g-body{position:absolute;left:50%;top:16px;bottom:34px;width:84px;margin-left:-42px;box-sizing:border-box;border:3px solid #ffaf3f;border-radius:10px;background:rgba(255,175,63,.07);overflow:hidden}
+#nfres .n430g-fill, #nfbuf .n430g-fill{position:absolute;left:4px;right:4px;bottom:4px;height:0;border-radius:5px;background:#ffaf3f}
+#nfres .n430g.full .n430g-fill, #nfbuf .n430g.full .n430g-fill{background:#5fffd7}
+#nfres .n430g.full .n430g-body, #nfbuf .n430g.full .n430g-body, #nfres .n430g.full .n430g-cap, #nfbuf .n430g.full .n430g-cap{border-color:#5fffd7;background-color:#5fffd7}
+#nfres .n430g.full .n430g-body, #nfbuf .n430g.full .n430g-body{background:rgba(95,255,215,.07)}
+#nfres .n430g-pct, #nfbuf .n430g-pct{position:absolute;left:0;right:0;bottom:0;text-align:center;font:700 26px/30px "NFMono","DejaVu Sans Mono",monospace;color:#ffd75f}

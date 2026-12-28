@@ -36,7 +36,7 @@ with sync_playwright() as p:
     # --- B: pause bar ---
     ev('()=>{AVLOG.length=0;playItem({t:"movies",id:777,n:"The Life Aquatic",ext:"mkv"},null,0)}'); time.sleep(5)
     pg.keyboard.press('Enter'); time.sleep(1.2)
-    s1 = sc(); chk('B_pause_bar_shown', ev('()=>webapis.avplay.getState()') == 'PAUSED' and s1 and s1[0] == 'block' and 'sc-pz' in s1[1] and 'left' in s1[2] and 'ends' in s1[2], s1)
+    s1 = sc(); chk('B_pause_bar_shown', ev('()=>webapis.avplay.getState()') == 'PAUSED' and s1 and s1[0] == 'block' and 'sc-pz' in s1[1] and 'Paused' in s1[2] and 'ends' in s1[2], s1)
     pg.screenshot(path=SHOTS + '/v417_pause_bar.png')
     time.sleep(6); chk('B_stays_while_paused', sc()[0] == 'block')
     # --- C: hold to seek while paused: one seek on release, stays paused ---

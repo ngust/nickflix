@@ -292,6 +292,7 @@ try:
         # Navigate with remote keys: focus nav -> move right to Downloads -> press Enter
         ev("() => { V.zone = 'nav'; V.navIdx = TAB_VIEWS.indexOf('downloads'); applyFocus(); }")
         pg.keyboard.press("Enter"); sl(0.8)
+        pg.keyboard.press("ArrowDown"); sl(0.5)   # 4.30: Downloads opens on the filter bar; DOWN enters the list
         in_dl = ev("() => ({view: V.view, zone: V.zone, cards: DL428.cards.length, focused: curF ? curF.textContent : ''})")
         chk("T6 Remote navigation enters Downloads page and focuses Play on ready item",
             in_dl["view"] == "downloads" and in_dl["zone"] == "downloads" and in_dl["cards"] >= 1 and "Play" in in_dl["focused"],

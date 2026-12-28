@@ -183,7 +183,9 @@ with sync_playwright() as p:
     ev('()=>{var it=null;cache["movies:102"].forEach(x=>{if(x.n==="Goodfellas")it=x});openDetails(it)}'); time.sleep(2.5)
     chk('rate_buttons_on_details', ev('()=>document.querySelectorAll("#d-body .btn.rate").length') == 4)   # 4.15: + Never show
     nb = ev('()=>D.ln.lines[0].items.length')
-    for _ in range(nb - 2): pg.keyboard.press('ArrowRight'); time.sleep(0.15)   # Play, My List, 3 rating buttons, Back -> on Love it
+    # 4.30: a Trailer button can sit before Back, so go to Love it by its rating value instead of counting from the end
+    love_i = ev('()=>D.ln.lines[0].items.findIndex(b=>b._rv===2)')
+    for _ in range(love_i if love_i >= 0 else nb - 2): pg.keyboard.press('ArrowRight'); time.sleep(0.15)   # -> on Love it
     pg.keyboard.press('ArrowLeft'); time.sleep(0.2)  # -> I like this
     pg.keyboard.press('Enter'); time.sleep(0.5)
     chk('like_saved', ev('()=>rtGet(D.item)') == 1)
