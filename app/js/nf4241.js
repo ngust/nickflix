@@ -40,7 +40,10 @@ api = function (action, extra, timeout) {
   }
   return p.then(function (r) {
     if (ok(r)) return r;
-    return new Promise(function (res) { setTimeout(res, 1500); }).then(function () { return _api4241(action, extra, timeout); })
+    var hasAlt = typeof serverList === "function" && serverList().length > 1;
+    if (hasAlt && typeof markServerBad === "function" && typeof activeServer === "function") markServerBad(activeServer());
+    var wait = hasAlt ? 0 : 1500;
+    return (wait ? new Promise(function (res) { setTimeout(res, wait); }) : Promise.resolve()).then(function () { return _api4241(action, extra, Math.min(timeout || 15000, 6000)); })
       .then(function (r2) { return ok(r2) || fallback(r2); }, function () { return fallback(r); });
   }, function (err) {
     var c = n5CacheGet(id); if (c && c.r) return fallback(null); throw err;

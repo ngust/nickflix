@@ -30,7 +30,7 @@ body.playing #av{display:block}
 
 /* ---------- main view ---------- */
 #view{position:absolute;left:0;top:0;width:1920px;height:1080px;overflow:hidden}
-#scroller{position:absolute;left:0;top:0;width:1920px;transition:transform .22s ease-out;will-change:transform}
+#scroller{position:absolute;left:0;top:0;width:1920px;transition:transform .12s ease-out;will-change:transform}
 #hero{position:relative;width:1920px;height:700px;overflow:hidden}
 #hero-bg{position:absolute;left:0;top:0;width:1920px;height:1080px;object-fit:cover;object-position:center 20%}
 .hero-shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(11,11,15,.97) 0%,rgba(11,11,15,.78) 35%,rgba(11,11,15,.1) 70%),
@@ -54,7 +54,7 @@ body.playing #av{display:block}
 .rtitle{position:absolute;left:72px;top:14px;font-size:34px;font-weight:700;color:#eee;white-space:nowrap}
 .rtitle .badge{display:inline-block;font-size:20px;font-weight:700;color:#111;background:#ffb02e;border-radius:6px;padding:2px 10px;margin-left:16px;vertical-align:middle}
 .rtitle .cnt{font-size:22px;color:#888;margin-left:14px;font-weight:400}
-.track{position:absolute;left:72px;top:72px;height:1px;transition:transform .2s ease-out;will-change:transform}
+.track{position:absolute;left:72px;top:72px;height:1px;transition:transform .12s ease-out;will-change:transform}
 .rowmsg{position:absolute;left:72px;top:110px;font-size:26px;color:#888}
 .card{position:absolute;top:0}
 .art{position:relative;border-radius:10px;overflow:hidden;background:#1d1d24;border:8px solid transparent}
@@ -92,7 +92,7 @@ body.playing #av{display:block}
 
 /* ---------- settings ---------- */
 #settings{position:fixed;inset:0;z-index:40;background:#0b0b0f}
-#settings-inner{position:absolute;left:0;top:0;width:1920px;padding:150px 120px 200px 120px;transition:transform .2s ease-out}
+#settings-inner{position:absolute;left:0;top:0;width:1920px;padding:150px 120px 200px 120px;transition:transform .12s ease-out}
 .s-h1{font-size:56px;font-weight:800;margin-bottom:10px}
 .s-sub{font-size:26px;color:#999;margin-bottom:30px}
 .s-sec{font-size:36px;font-weight:700;color:#ffb02e;margin:38px 0 6px}

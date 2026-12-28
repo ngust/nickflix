@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.parse
-VERSION = "4.21.1"
+VERSION = "4.22.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -105,6 +105,8 @@ CFG = {
     "live_early_s": float(env("NF_LIVE_EARLY_S", "8")), "live_learn_n": int(env("NF_LIVE_LEARN_N", "3")),   # 4.20.0: live stream ending this fast this often while watched = dead
     "backup_keep": int(env("NF_BACKUP_KEEP", "12")), "backup_max": int(env("NF_BACKUP_MAX_MB", "8")) * 1048576,
     "dl_quiet": float(env("NF_DL_QUIET", "5")),                 # 4.21.0: seconds after TV playback ends before background download resumes
+    "host_cooldown": float(env("NF_HOST_COOLDOWN", "360")),     # 4.22.0: seconds to skip a timed-out/failed host before retrying it
+    "failover_timeout": float(env("NF_FAILOVER_TIMEOUT", "6")), # 4.22.0: connect/header timeout when backup hosts are configured
 }
 CHUNK = 128 * 1024
 CFG["vod_back_mb"] = min(CFG["vod_back_mb"], CFG["mem_cap_mb"] / 2); PIN_MB = 20   # head + tail probe copies (HEAD_Z + TAIL_Z)
@@ -200,6 +202,78 @@ class Blocks:
             out.append(bytes(d)); got += len(d)
         return b"".join(out)
 STATS = {"started": time.time(), "upstream_opens": 0, "upstream_redirects": 0, "upstream_drops": 0, "client_conns": 0, "hls_fallbacks": 0, "vod_resumes": 0, "vod_restarts": 0, "vod_detours": 0, "pin_cache_hits": 0, "host_switches": 0, "live_start_waits": 0, "live_start_wait_s": 0, "seeks_coalesced": 0, "ram_trims": 0, "last_error": ""}
+
+
+# ---------------------------------------------------------------- 4.22.0 sticky upstream host manager
+HOST_STATE = {"active": 0, "bad_until": {}}
+
+def host_list():
+    out = []
+    if CFG["upstream"]: out.append(CFG["upstream"])
+    for a in CFG["alts"]:
+        if a and a not in out: out.append(a)
+    return out
+
+def host_open_timeout(default=15.0):
+    return min(float(default), CFG["failover_timeout"]) if len(host_list()) > 1 else float(default)
+
+def host_pick(prefer=None):
+    hosts = host_list()
+    n = len(hosts)
+    if n <= 1: return 0
+    t = now()
+    bad = HOST_STATE["bad_until"]
+    if prefer is not None and bad.get(prefer % n, 0.0) <= t:
+        return prefer % n
+    act = HOST_STATE["active"] % n
+    if bad.get(act, 0.0) <= t:
+        return act
+    for step in range(1, n):
+        i = (act + step) % n
+        if bad.get(i, 0.0) <= t:
+            HOST_STATE["active"] = i
+            return i
+    # All cooled down: pick the one whose cooldown expires earliest
+    best = min(range(n), key=lambda i: bad.get(i, 0.0))
+    HOST_STATE["active"] = best
+    return best
+
+def host_url(idx, path):
+    hosts = host_list()
+    if not hosts: return path
+    return hosts[idx % len(hosts)] + path
+
+def host_mark_good(idx):
+    hosts = host_list()
+    if not hosts: return
+    i = idx % len(hosts)
+    HOST_STATE["active"] = i
+    HOST_STATE["bad_until"].pop(i, None)
+
+def host_mark_bad(idx, why=""):
+    hosts = host_list()
+    n = len(hosts)
+    if n <= 1: return 0
+    i = idx % n
+    t = now()
+    HOST_STATE["bad_until"][i] = t + CFG["host_cooldown"]
+    # Choose next non-cooled-down host (or next in ring if all are cooled down)
+    nxt = (i + 1) % n
+    for step in range(1, n):
+        c = (i + step) % n
+        if HOST_STATE["bad_until"].get(c, 0.0) <= t:
+            nxt = c; break
+    if nxt != HOST_STATE["active"] % n:
+        HOST_STATE["active"] = nxt
+        STATS["host_switches"] += 1
+        hname = urllib.parse.urlsplit(hosts[nxt]).hostname or ("#%d" % nxt)
+        pdiag("host switch -> #%d (%s) after %s" % (nxt, hname, str(why)[:80]))
+    return nxt
+
+def host_active_name():
+    hosts = host_list()
+    if not hosts: return ""
+    return urllib.parse.urlsplit(hosts[HOST_STATE["active"] % len(hosts)]).hostname or ""
 
 # ---------------------------------------------------------------- upstream HTTP
 class Upstream:
@@ -297,12 +371,13 @@ class Live:
         self.clients = 0; self.idle_since = now(); self.task = None; self.mode = CFG["prefer"]; self.fails = 0
         self.up = None; self.closed = False; self.drops = 0; self.opened = time.time(); self.sent = 0; self.reconnects = 0; self.send_rate = 0.0
         self.cpos = {}   # client id -> current position (4.18.1: cushion = how far the TV is behind live)
+        self.host = host_pick()
     def behind(self):
         R = self.ring
         if not self.cpos or R.rate <= 0: return 0.0
         return (R.end - min(self.cpos.values())) / R.rate
     def urls(self):
-        base = CFG["upstream"] + re.sub(r"\.(ts|m3u8)$", "", self.path)
+        base = host_url(self.host, re.sub(r"\.(ts|m3u8)$", "", self.path))
         return base + ".ts", base + ".m3u8"
     async def run(self):
         backoff = [0.2, 0.5, 1, 2, 3, 5, 8]
@@ -319,6 +394,8 @@ class Live:
                 self.fails += 1; self.drops += 1; self.reconnects += 1; STATS["upstream_drops"] += 1; STATS["last_error"] = "live %s: %s" % (self.mode, err(e))
                 pdiag("live", redact(self.path), self.mode, "drop:", err(e), "| behind %.1fs ring %.1fs clients %d" % (self.behind(), self.ring.secs(), self.clients))
                 live_learn(self, now() - self.t_open)
+                if len(host_list()) > 1 and transient_err(e):
+                    self.host = host_mark_bad(self.host, err(e))
                 if self.fails % 3 == 0:   # 3 failures in a row on one format -> try the other
                     self.mode = "hls" if self.mode == "ts" else "ts"; STATS["hls_fallbacks"] += self.mode == "hls"
                     log("live switch upstream format ->", self.mode)
@@ -326,17 +403,18 @@ class Live:
             finally:
                 if self.up: self.up.close(); self.up = None
     async def run_ts(self):
-        self.up = await Upstream().open(self.urls()[0])
+        self.up = await Upstream().open(self.urls()[0], timeout=host_open_timeout(15))
         got = 0
         while not self.closed:
             d = await self.up.read(CHUNK, CFG["up_timeout"])
             if not d: return
+            if got == 0: host_mark_good(self.host)
             self.ring.add(d); got += len(d)
             if got > 256 << 10 and now() - self.t_open > CFG["live_early_s"]: self.fails = 0; LEARN.pop(int((re.search(r"/(\d+)$", self.key) or [0, 0])[1] or 0), None)   # real data flowed: a later drop is a network drop, not a bad format
     async def run_hls(self):
         url = self.urls()[1]; seen = set(); first = True
         while not self.closed:
-            up = await Upstream().open(url); txt = (await up.read_all()).decode("utf-8", "replace"); up.close()
+            up = await Upstream().open(url, timeout=host_open_timeout(15)); txt = (await up.read_all()).decode("utf-8", "replace"); up.close(); host_mark_good(self.host)
             if "#EXT-X-STREAM-INF" in txt:   # master playlist -> pick a variant
                 vs = re.findall(r"#EXT-X-STREAM-INF:([^\n]*)\n([^\n#][^\n]*)", txt)
                 vs = sorted(vs, key=lambda v: int((re.search(r"BANDWIDTH=(\d+)", v[0]) or [0, 0])[1]))
@@ -586,7 +664,7 @@ class Vod:
         self.ev = asyncio.Event(); self.err = None; self.clients = 0; self.idle_since = now(); self.paused = False
         self.sent = 0; self.got = 0; self.reconnects = 0; self.restarts = 0; self.send_rate = 0.0; self.intake_rate = 0.0; self.cons_rate = 0.0
         self.sp = None; self.fails = 0; self.fail_t0 = 0.0; self.last_data = 0.0; self.br = 0.0   # 4.20.0
-        self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = 0; self.zero = 0; self.nofile = 0; self.detouring = 0
+        self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = host_pick(); self.zero = 0; self.nofile = 0; self.detouring = 0
     # 4.18.1: the read-ahead window is fixed 256 KB blocks (Blocks): no big copies (4.17.1) and no heap fragmentation.
     def sp_on(self): return self.sp is not None and not self.sp.bad
     def sp_has(self, o): return self.sp_on() and self.sp.has(o)
@@ -634,7 +712,7 @@ class Vod:
         return self.ws <= o <= self.we + 2 * MB + int(max(self.intake_rate, min(r * 1.5, 48 * MB)))
     def feeding(self): return self.task is not None and not self.task.done()
     def url_now(self):
-        hosts = [CFG["upstream"]] + CFG["alts"]; return hosts[self.host % len(hosts)] + self.path
+        return host_url(self.host, self.path)
     # ---- 4.19.1: head/tail probe copies. The window (the thing that keeps the TV fed) is never thrown away for a probe.
     def pin_add(self, start, data):
         if data and self.sp_on() and self.size: self.sp.write(start, data)   # 4.20.0: probe copies also land on disk
@@ -724,7 +802,7 @@ class Vod:
             try:
                 if self.size is not None and self.we >= self.size: return
                 g0 = self.got
-                self.up = await Upstream().open(self.url_now(), rng=self.we)
+                self.up = await Upstream().open(self.url_now(), rng=self.we, timeout=host_open_timeout(15))
                 h = self.up.headers; self.ctype = h.get("content-type", self.ctype)
                 m = re.search(r"/(\d+)", h.get("content-range", ""))
                 nsz = None
@@ -744,6 +822,7 @@ class Vod:
                         await asyncio.sleep(0.1); continue
                     d = await self.up.read(CHUNK, CFG["up_timeout"] if ahead >= 32 * MB else min(6.0, CFG["up_timeout"]))   # 4.19.1: thin window -> do not sit 12 s on a stuck provider connection
                     if not d: break
+                    if self.got == g0: host_mark_good(self.host)
                     self.add(d); self.got += len(d)
                     t_ = now()
                     if self.up_t == 0 or t_ - self.up_t > 2: self.up_t = t_; self.up_b = self.we - len(d); self.up_rate = 0.0   # new burst
@@ -779,8 +858,8 @@ class Vod:
                         try: del_sp.close(); spool_rm(del_sp.key)
                         except Exception: pass
                     pdiag("vod", redact(self.path), "unavailable at the provider (no file after 3 tries) - telling the TV"); self.notify(); return
-                if CFG["alts"] and self.zero >= 1 and (transient_err(e) or (self.zero >= 2 and self.zero % 2 == 0)):   # 4.19.1: the title's host keeps failing -> try the next provider host. 4.21.1: a timeout / connection error moves on at once
-                    self.host += 1; STATS["host_switches"] += 1; pdiag("vod trying provider host #%d" % (self.host % (1 + len(CFG["alts"]))))
+                if len(host_list()) > 1 and self.zero >= 1 and (transient_err(e) or (self.zero >= 2 and self.zero % 2 == 0)):   # 4.22.0: rotate sticky active host and cool down the failing host
+                    self.host = host_mark_bad(self.host, err(e))
                 # 4.19.1: no data at all = provider-side trouble; do not hammer it (every failed open used to come 0.2-8 s apart)
                 await asyncio.sleep(max(backoff[min(fails - 1, len(backoff) - 1)], min(2.0 * self.zero, 6.0) if self.zero >= 2 else 0))
     def close(self):
@@ -1389,7 +1468,39 @@ async def serve_chk(meth, path, headers, r, w):
 # using the single provider connection. Any TV stream request pauses the download immediately and resumes it
 # later from the saved byte position. Credentials stay in RAM only (never written to downloads.json, spool files, or logs).
 DLF = env("NF_DL_FILE", os.path.join(SPOOL["dir"], "downloads.json"))
+DL_AUTH = env("NF_DL_AUTH_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".dl_auth.json"))
 DL = {"items": [], "by_key": {}, "acct": None, "wake": None, "active_key": None, "mbps": 0.0, "eta_s": None}
+
+def dl_auth_load():
+    try:
+        with open(DL_AUTH, encoding="utf-8") as f: d = json.load(f)
+        u, p = str(d.get("u") or ""), str(d.get("p") or "")
+        if u and p: DL["acct"] = (u, p)
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log("dl: could not load saved auth:", err(e))
+
+def dl_auth_save(u, p):
+    if not u or not p: return
+    if DL["acct"] == (u, p) and os.path.exists(DL_AUTH): return
+    DL["acct"] = (u, p)
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(DL_AUTH)), exist_ok=True)
+        tmp = DL_AUTH + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"u": u, "p": p}, f)
+        except Exception:
+            try: os.close(fd)
+            except Exception: pass
+            raise
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, DL_AUTH)
+        os.chmod(DL_AUTH, 0o600)
+    except Exception as e:
+        log("dl: could not save auth:", err(e))
 
 def dl_pinned_keys():
     return set(DL["by_key"].keys())
@@ -1444,6 +1555,7 @@ def dl_sync_spool(it):
         pass
 
 def dl_load():
+    dl_auth_load()
     DL["items"] = []; DL["by_key"] = {}
     try:
         with open(DLF, encoding="utf-8") as f: d = json.load(f)
@@ -1587,7 +1699,7 @@ async def dl_run_one(it):
     path = "/%s/%s/%s/%s.%s" % (it["kind"], urllib.parse.quote(u, safe=""), urllib.parse.quote(p, safe=""), it["sid"], it["ext"])
     hosts = [CFG["upstream"]] + CFG["alts"]
     job = DlJob(it); job.task = asyncio.current_task()
-    sp = None; fails = 0; zero = 0; nofile = 0; host_i = 0; backoff = [0.5, 1, 2, 4, 6, 8, 10]
+    sp = None; fails = 0; zero = 0; nofile = 0; host_i = host_pick(); backoff = [0.5, 1, 2, 4, 6, 8, 10]
     try:
         sp = Spool(path, pinned=True)
         if sp.bad:
@@ -1613,8 +1725,8 @@ async def dl_run_one(it):
                     if busy or job.stopped or it["key"] not in DL["by_key"]:
                         it["state"] = "waiting" if busy else it["state"]; it["note"] = reason if busy else ""; return
                     STATE["dl"] = job
-                url = hosts[host_i % len(hosts)] + path
-                await up.open(url, rng=off, timeout=15)
+                url = host_url(host_i, path)
+                await up.open(url, rng=off, timeout=host_open_timeout(15))
                 h = up.headers; ctype = h.get("content-type", "video/mp4")
                 m = re.search(r"/(\d+)", h.get("content-range", ""))
                 nsz = None
@@ -1640,6 +1752,7 @@ async def dl_run_one(it):
                         job.abort("paused for TV playback"); break
                     d = await up.read(CHUNK, CFG["up_timeout"])
                     if not d: break
+                    if g0 == 0: host_mark_good(host_i)
                     if not sp.write(pos, d):
                         raise IOError("disk write failed: " + (SPOOL["err"] or "spool error"))
                     pos += len(d); g0 += len(d); rb += len(d)
@@ -1691,7 +1804,7 @@ async def dl_run_one(it):
                     it["state"] = "failed"; it["error"] = "Title unavailable from provider"; dl_save(); return
                 if fails >= 10 and not (transient_err(e) and fails < 40):   # 4.21.1: a provider that is timing out is retried longer (with host rotation) instead of failing the download
                     it["state"] = "failed"; it["error"] = "Download failed: " + err(e); dl_save(); return
-                if CFG["alts"] and zero >= 1 and (transient_err(e) or (zero >= 2 and zero % 2 == 0)): host_i += 1
+                if len(host_list()) > 1 and zero >= 1 and (transient_err(e) or (zero >= 2 and zero % 2 == 0)): host_i = host_mark_bad(host_i, err(e))
                 wait = backoff[min(fails - 1, len(backoff) - 1)]
                 t_end = now() + wait
                 while now() < t_end:
@@ -1742,7 +1855,7 @@ async def serve_dl(meth, path, headers, r, w):
     try: d = json.loads((await asyncio.wait_for(r.readexactly(n), 15)).decode("utf-8")) if n else {}
     except Exception: return reply(w, 400, {"ok": False, "error": "invalid json"})
     if d.get("u") and d.get("p"):
-        DL["acct"] = (str(d["u"]), str(d["p"]))   # RAM only, never written to disk
+        dl_auth_save(str(d["u"]), str(d["p"]))   # 4.22.0: saved chmod 600 on NAS for TV-off resume across restarts
     if path in ("/dl/hello", "/dl/acct"):
         dl_wake()
         return reply(w, 200, {"ok": True, "ready_count": sum(1 for x in DL["items"] if x["state"] == "ready")})
@@ -1900,6 +2013,8 @@ def status():
         s["vod"].update(vod_state(V, ahead))
     s["spool"] = {"on": SPOOL["on"], "ok": SPOOL["ok"], "used_mb": SPOOL["used_mb"], "cap_mb": SPOOL["cap_mb"], "per_title_mb": SPOOL["mb"], "titles": SPOOL["titles"], "errors": SPOOL["errors"], "err": SPOOL["err"][:120], "evicted": SPOOL["evicted"]}
     s["dl"] = dl_summary()
+    s["dl"]["auth_saved"] = bool(dl_acct())
+    s["hosts"] = {"active": host_active_name(), "total": len(host_list()), "bad": sum(1 for t in HOST_STATE["bad_until"].values() if t > now())}
     s["missing"] = [k for k, v in MISSING.items() if time.time() - v < 3600][-10:]
     s["config"]["effective"] = {"ring_mb": CFG["ring_mb"], "vod_ahead_mb": CFG["vod_ahead_mb"], "vod_back_mb": CFG["vod_back_mb"], "mem_cap_mb": CFG["mem_cap_mb"], "seek_debounce": CFG["seek_debounce"], "alt_hosts": len(CFG["alts"]), "live_min_mb": round(CFG["live_min"] / 1048576, 1), "outage_s": CFG["outage_s"], "target_s": CFG["target_s"], "spool_mb": SPOOL["mb"], "spool_cap_mb": SPOOL["cap_mb"]}
     return s

@@ -65,4 +65,4 @@ if (typeof n3ResDone === "function") { var _n3ResDone427 = n3ResDone; n3ResDone 
 if (typeof n3HoldEnd === "function") { var _n3HoldEnd427 = n3HoldEnd; n3HoldEnd = function () { var r = _n3HoldEnd427.apply(this, arguments); n8Later("hold-end"); return r; }; }
 if (typeof n3ResHide === "function") { var _n3ResHide427 = n3ResHide; n3ResHide = function () { var r = _n3ResHide427.apply(this, arguments); n8Later("reserve-hide"); return r; }; }
 if (typeof pbRefillEnd === "function") { var _pbRefillEnd427 = pbRefillEnd; pbRefillEnd = function () { var r = _pbRefillEnd427.apply(this, arguments); n8Later("refill-end"); return r; }; }
-N8.wd = setInterval(function () { n8Check("watchdog"); }, 500);
+N8.wd = setInterval(function () { if (typeof P === "object" && P && P.open) n8Check("watchdog"); }, 500);

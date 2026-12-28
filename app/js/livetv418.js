@@ -235,7 +235,7 @@ var _applyFocus418 = applyFocus;
 applyFocus = function () {
   if (V.zone === "lg") { if (lgShown()) lgDraw(); return; }
   var r = _applyFocus418.apply(this, arguments);
-  try { if (lgShown()) { lgEl().classList.remove("focus"); lgDrawGroups(); lgDrawChans(); lgHint(); } } catch (e) {}
+  try { if (lgShown() && lgEl().classList.contains("focus")) { lgEl().classList.remove("focus"); lgDrawGroups(); lgDrawChans(); lgHint(); } } catch (e) {}
   return r;
 };
 var _enterContent418 = enterContent;

@@ -16,7 +16,8 @@ var DL428 = {
   pollT: null,
   noticeT: null,
   helloSent: false,
-  busyReq: false
+  busyReq: false,
+  lastSig: ""
 };
 
 function dlProxyUrl() {
@@ -172,23 +173,33 @@ function dlApplyData(data) {
   DL428.storage = data.storage || null;
   DL428.readyCount = data.ready_count || 0;
 
-  dlUpdateBadge();
+  var sig = String(DL428.readyCount) + "|" + (DL428.storage ? (Math.round(DL428.storage.used_mb || 0) + "/" + Math.round(DL428.storage.free_mb || 0)) : "") + "|";
+  for (var s = 0; s < items.length; s++) {
+    var x = items[s];
+    sig += x.key + ":" + x.state + ":" + Math.round(x.pct || 0) + ":" + Math.round((x.mbps || 0) * 10) + ":" + (x.eta_s || "") + ":" + (x.note || "") + ";";
+  }
+  var changed = sig !== DL428.lastSig;
+  DL428.lastSig = sig;
+
+  if (changed) dlUpdateBadge();
   if (newlyReady.length) {
     dlClearQueuedToast(newlyReady);
     dlShowNotice(newlyReady[0]);
   }
-  if (DL428.open) dlRenderPage();
-  if (typeof D === "object" && D && D.open) dlRefreshDetailsInPlace();
+  if (changed && DL428.open) dlRenderPage();
+  if (changed && typeof D === "object" && D && D.open) dlRefreshDetailsInPlace();
 }
 
 function dlPollNow() {
-  if (!dlProxyUrl()) { dlSchedulePoll(6000); return; }
+  if (!dlProxyUrl()) { dlSchedulePoll(10000); return; }
   dlSendHello();
   dlReq("GET", "/dl/list", null, function (d) {
     if (d && d.ok) dlApplyData(d);
-    var fast = DL428.open || (typeof D === "object" && D && D.open) ||
-      DL428.items.some(function (x) { return x.state === "downloading" || x.state === "queued" || x.state === "waiting"; });
-    dlSchedulePoll(fast ? 2000 : 5000);
+    var playing = typeof P === "object" && P && P.open;
+    var active = DL428.items.some(function (x) { return x.state === "downloading"; });
+    var pending = active || DL428.items.some(function (x) { return x.state === "queued" || x.state === "waiting"; });
+    var nextMs = playing ? 30000 : (DL428.open || active ? 2500 : ((typeof D === "object" && D && D.open && pending) ? 4000 : 15000));
+    dlSchedulePoll(nextMs);
   });
 }
 
@@ -210,7 +221,7 @@ function dlQueueItem(payload, onDone) {
   } catch (e) {}
   dlReq("POST", "/dl/add", payload, function (d) {
     if (d && d.ok) {
-      toast("Queued " + payload.title + " for download ahead", 3500);
+      toast("Queued " + payload.title + " — downloads on NAS even with TV off", 4000);
       dlPollNow();
       if (onDone) onDone(true, d);
     } else {
@@ -340,7 +351,8 @@ function dlRenderPage() {
   if (nWait) sparts.push({ cls: "", txt: nWait + " waiting" });
   if (nQueue) sparts.push({ cls: "", txt: nQueue + " queued" });
   if (nFail) sparts.push({ cls: "", txt: nFail + " failed" });
-  if (!sparts.length) sparts.push({ cls: "", txt: "Save movies and episodes on your NAS before watching" });
+  if (!sparts.length) sparts.push({ cls: "", txt: "Save movies and episodes on your NAS — downloads continue even with the TV off" });
+  else if (nDown || nWait || nQueue) sparts.push({ cls: "", txt: "continues with TV off" });
   sparts.forEach(function (p, idx) {
     if (idx > 0) sub.appendChild(ce("span", "dl-h-dot", "\u00b7"));
     sub.appendChild(ce("span", p.cls, p.txt));
@@ -712,8 +724,11 @@ function dlRefreshDetailsInPlace() {
   if (it.t === "movies") {
     var st = dlLookup("movie", it.id);
     var btn = $("dl-det-btn");
-    if (btn) btn.textContent = dlMovieBtnLabel(st);
-    try { dlFitMovieRow(ln.lines[0]); lnFocus(ln); } catch (e) {}
+    var nextLbl = dlMovieBtnLabel(st);
+    if (btn && btn.textContent !== nextLbl) {
+      btn.textContent = nextLbl;
+      try { dlFitMovieRow(ln.lines[0]); lnFocus(ln); } catch (e) {}
+    }
     var bar = $("dl-det-bar");
     if (st) {
       if (!bar) {
@@ -734,20 +749,19 @@ function dlRefreshDetailsInPlace() {
     for (var i = 0; i < pills.length; i++) {
       var sid = pills[i].getAttribute("data-dl-ep");
       var est = dlLookup("series", sid);
-      if (est) {
-        pills[i].className = "dl-ep-pill st-" + est.state;
-        pills[i].textContent = dlEpPillText(est);
-      } else {
-        pills[i].className = "dl-ep-pill hidden";
-        pills[i].textContent = "";
-      }
+      var nc = est ? ("dl-ep-pill st-" + est.state) : "dl-ep-pill hidden";
+      var nt = est ? dlEpPillText(est) : "";
+      if (pills[i].className !== nc) pills[i].className = nc;
+      if (pills[i].textContent !== nt) pills[i].textContent = nt;
     }
     var btns = $("d-body").querySelectorAll("[data-dl-epbtn]");
     for (var j = 0; j < btns.length; j++) {
       var sid2 = btns[j].getAttribute("data-dl-epbtn");
       var est2 = dlLookup("series", sid2);
-      btns[j].textContent = dlEpBtnLabel(est2);
-      btns[j].classList.toggle("ready", !!(est2 && est2.state === "ready"));
+      var bl = dlEpBtnLabel(est2);
+      if (btns[j].textContent !== bl) btns[j].textContent = bl;
+      var isR = !!(est2 && est2.state === "ready");
+      if (btns[j].classList.contains("ready") !== isR) btns[j].classList.toggle("ready", isR);
     }
   }
 }

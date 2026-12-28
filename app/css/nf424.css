@@ -139,7 +139,7 @@ body.n4bv #nf-scrub .sc-pzbig{display:none!important}
 
 /* ---- details page redesign (4.24): backdrop hero, tidy buttons, clean seasons / episodes ---- */
 #details.d424 #d-bg{opacity:.85;height:1080px;object-fit:cover}
-#details.d424.d424-nobd #d-bg{filter:blur(28px) brightness(.55);transform:scale(1.15)}
+#details.d424.d424-nobd #d-bg{filter:blur(10px) brightness(.55);transform:scale(1.15)}
 #details.d424 .d-shade{background:linear-gradient(90deg,rgba(8,8,12,.96) 0%,rgba(8,8,12,.82) 38%,rgba(8,8,12,.25) 75%,rgba(8,8,12,.15) 100%),linear-gradient(0deg,rgba(8,8,12,1) 0%,rgba(8,8,12,.6) 30%,rgba(8,8,12,0) 60%)}
 #details.d424 #d-body{padding:120px 100px 0 100px}
 #details.d424 .d-poster{display:none}

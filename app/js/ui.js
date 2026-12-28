@@ -47,10 +47,12 @@ function lnAdd(ln, el, items, opt) { var L = { el: el, items: items }; if (opt) 
 function lnFocus(ln) {
   var line = ln.lines[ln.li]; if (!line) { setF(null); return; }
   if (ln.ci >= line.items.length) ln.ci = line.items.length - 1; if (ln.ci < 0) ln.ci = 0;
-  setF(line.items[ln.ci]);
+  var target = line.items[ln.ci];
+  setF(target);
   var y = line.el.offsetTop + (line.dy || 0);
+  var x = line.hs != null && target ? target.offsetLeft : 0;
+  if (line.hs != null) line.el.style.transform = "translateX(" + Math.min(0, -(x - line.hs)) + "px)";
   ln.el.style.transform = "translateY(" + Math.min(0, -(y - ln.base)) + "px)";
-  if (line.hs != null) { var x = line.items[ln.ci].offsetLeft; line.el.style.transform = "translateX(" + Math.min(0, -(x - line.hs)) + "px)"; }
 }
 function lnPane(ln, from) {
   var cur = from.items[ln.ci], tgt = ln.lines[ln.li];

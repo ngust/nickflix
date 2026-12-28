@@ -246,11 +246,16 @@ function focusRowItem() {
   renderWindow(row);
   setF(row.rendered[row.col] || null);
 }
+var _ensureRowsT = null;
+function ensureRowsSoon() {
+  clearTimeout(_ensureRowsT);
+  _ensureRowsT = setTimeout(function () { _ensureRowsT = null; ensureRows(); }, 60);
+}
 function applyFocus() {
   if (V.zone === "nav") setF(tabs[V.navIdx]);
   else if (V.zone === "mode") setF(V.modeEls[V.modeIdx]);
   else if (V.zone === "hero") setF([$("hero-play"), $("hero-info"), $("hero-list")][V.heroIdx]);
-  else if (V.zone === "rows") { ensureRows(); focusRowItem(); }
+  else if (V.zone === "rows") { focusRowItem(); ensureRowsSoon(); }
   updateScroll();
 }
 function moveCol(row, d) {
@@ -258,10 +263,12 @@ function moveCol(row, d) {
   if (!n) return;
   var c = Math.max(0, Math.min(n - 1, row.col + d));
   if (c === row.col) return;
+  var prevOff = row.off;
   row.col = c;
   if (c < row.off + 1) row.off = Math.max(0, c - 1);
   else if (c > row.off + K.vis - 2) row.off = Math.min(Math.max(0, n - K.vis + 1), c - (K.vis - 2));
   if (c < row.off) row.off = c;
+  if (row.off === prevOff && row.rendered && row.rendered[c]) { setF(row.rendered[c]); return; }
   focusRowItem();
 }
 function changeRow(d) {
@@ -477,7 +484,7 @@ function detailsKey(k) {
 
 /* ================= player ================= */
 var P = { open: false, list: null, idx: 0, item: null, useAV: false, osdT: null, urls: [], ui: 0, title: "", vod: false, resume: 0, ep: null, flatIdx: -1, tickT: null, lastSave: 0, started: false };
-function base() { return account.server.replace(/\/+$/, ""); }
+function base() { return typeof activeServer === "function" ? activeServer() : account.server.replace(/\/+$/, ""); }
 function cred() { return encodeURIComponent(account.username) + "/" + encodeURIComponent(account.password); }
 function liveURLs(it) { return [base() + "/live/" + cred() + "/" + it.id + ".m3u8", base() + "/live/" + cred() + "/" + it.id + ".ts"]; }
 function playItem(item, list, idx, resumeMs) {

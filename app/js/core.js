@@ -16,7 +16,52 @@ var account = (function () {
   }
   return a;
 })();
-function saveAccount() { lsSet("nf_account", account); }
+/* ---------- 4.29.0 automatic fast API host failover ---------- */
+var SRV_FAST_KEY = "nf_fast_server";
+var SRV_BAD = {};
+var SRV_ACTIVE = "";
+function normSrv(u) { return String(u || "").trim().replace(/\/+$/, ""); }
+function serverList() {
+  var cfg = [], seen = {};
+  function add(u) { u = normSrv(u); if (!u || !/^https?:\/\//i.test(u) || seen[u]) return; seen[u] = 1; cfg.push(u); }
+  add(account.server);
+  add(NFC.server);
+  if (Array.isArray(NFC.altServers)) NFC.altServers.forEach(add);
+  var out = [], used = {};
+  function push(u) { u = normSrv(u); if (!u || used[u] || !seen[u]) return; used[u] = 1; out.push(u); }
+  if (SRV_ACTIVE) push(SRV_ACTIVE);
+  var saved = normSrv(lsGet(SRV_FAST_KEY, ""));
+  if (saved) push(saved);
+  cfg.forEach(push);
+  return out;
+}
+function activeServer() {
+  var list = serverList(), nowMs = Date.now();
+  if (!list.length) return normSrv(account.server);
+  for (var i = 0; i < list.length; i++) {
+    if (!(SRV_BAD[list[i]] > nowMs)) { SRV_ACTIVE = list[i]; return list[i]; }
+  }
+  return list[0];
+}
+function promoteServer(srv) {
+  srv = normSrv(srv); if (!srv) return;
+  SRV_ACTIVE = srv;
+  delete SRV_BAD[srv];
+  try {
+    var cur = normSrv(lsGet(SRV_FAST_KEY, ""));
+    if (cur !== srv) localStorage.setItem(SRV_FAST_KEY, JSON.stringify(srv));
+  } catch (e) {}
+}
+function markServerBad(srv) {
+  srv = normSrv(srv); if (!srv) return;
+  SRV_BAD[srv] = Date.now() + 300000;   // 5 min cooldown before retrying a dead host
+  if (SRV_ACTIVE === srv) SRV_ACTIVE = "";
+}
+function saveAccount() {
+  SRV_ACTIVE = ""; SRV_BAD = {};
+  try { localStorage.removeItem(SRV_FAST_KEY); } catch (e) {}
+  lsSet("nf_account", account);
+}
 
 /* ---------- provider API ---------- */
 var T = {
@@ -24,10 +69,11 @@ var T = {
   movies: { api: "vod",    catA: "get_vod_categories",    itemA: "get_vod_streams",  label: "Movies", card: "p", pitch: 264, rowH: 505, vis: 7 },
   series: { api: "series", catA: "get_series_categories", itemA: "get_series",       label: "Shows",  card: "p", pitch: 264, rowH: 505, vis: 7 }
 };
-function apiURL(action, extra) {
-  return account.server.replace(/\/+$/, "") + "/player_api.php?username=" + encodeURIComponent(account.username) +
+function apiURLFor(srv, action, extra) {
+  return normSrv(srv) + "/player_api.php?username=" + encodeURIComponent(account.username) +
     "&password=" + encodeURIComponent(account.password) + "&action=" + action + (extra ? "&" + extra : "");
 }
+function apiURL(action, extra) { return apiURLFor(activeServer(), action, extra); }
 function getJSON(url, timeout) {
   return new Promise(function (res, rej) {
     var x = new XMLHttpRequest();
@@ -38,7 +84,38 @@ function getJSON(url, timeout) {
     x.send();
   });
 }
-function api(action, extra, timeout) { return getJSON(apiURL(action, extra), timeout); }
+function api(action, extra, timeout) {
+  var list = serverList();
+  if (list.length <= 1) return getJSON(apiURL(action, extra), timeout);
+  var nowMs = Date.now(), good = [], bad = [];
+  for (var i = 0; i < list.length; i++) {
+    if (SRV_BAD[list[i]] > nowMs) bad.push(list[i]); else good.push(list[i]);
+  }
+  var order = good.concat(bad);
+  var baseTo = timeout || 30000;
+  var fastTo = Math.min(baseTo, action === "get_live_streams" ? 12000 : 4500);
+  var idx = 0, lastErr = null;
+  function tryNext() {
+    if (idx >= order.length) return Promise.reject(lastErr || new Error("all servers failed"));
+    var srv = order[idx++];
+    var isLast = idx >= order.length;
+    return getJSON(apiURLFor(srv, action, extra), isLast ? baseTo : fastTo).then(function (data) {
+      promoteServer(srv);
+      return data;
+    }, function (e) {
+      lastErr = e;
+      var msg = String((e && e.message) || "");
+      var retryable = msg === "timeout" || msg === "network" || /^HTTP 5\d\d$/.test(msg) || msg === "HTTP 408" || msg === "HTTP 429" || /^HTTP 403$/.test(msg);
+      if (retryable && !isLast) {
+        markServerBad(srv);
+        try { if (typeof pdiag === "function") pdiag("api-failover", srv.replace(/^https?:\/\//, "") + " " + msg); } catch (x) {}
+        return tryNext();
+      }
+      throw e;
+    });
+  }
+  return tryNext();
+}
 
 /* ---------- language / region codes ---------- */
 var LANG_NAMES = { EN: "English", US: "USA", CA: "Canada", UK: "United Kingdom", MULTI: "Multi-language", FR: "French", AR: "Arabic", BE: "Belgium",
