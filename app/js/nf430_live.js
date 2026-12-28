@@ -16,12 +16,11 @@
 "use strict";
 
 var NF430_TABS = [
-  { id: "major",    label: "\u2605 Major Events",        short: "Major" },
+  { id: "major",    label: "\u2605 Major Events",        short: "Top Events" },
   { id: "live",     label: "\u25CF Live Now",            short: "Live Now" },
-  { id: "upcoming", label: "\uD83D\uDCC5 Coming Up",    short: "Coming Up" },
-  { id: "sports",   label: "\uD83E\uDD4A Sports & Combat", short: "Sports & Combat" },
-  { id: "specials", label: "\uD83C\uDF89 Specials & Culture", short: "Specials & Culture" },
-  { id: "all",      label: "\uD83D\uDCFA All Channels", short: "All Channels" }
+  { id: "upcoming", label: "\uD83D\uDCC5 Coming Up",    short: "Upcoming" },
+  { id: "sports",   label: "\uD83E\uDD4A Sports & Combat", short: "Sports" },
+  { id: "specials", label: "\uD83C\uDF89 Specials & Culture", short: "Specials" },
 ];
 var NF430_ROWS = 7;
 var NF430 = { fi: 0, tab: "major", pv: [], pvRef: null, cal: [], calDay: 0, feed: [], feedSrc: "", feedT: 0, feedBusy: false, feedP: null };
@@ -430,7 +429,7 @@ function nf430FeedEnd(x, start) {
   var t = Date.parse(s); return isNaN(t) ? start + 3 * 3600000 : t;
 }
 function nf430FeedWords(title) {
-  var stop = { the: 1, vs: 1, at: 1, and: 1, game: 1, live: 1, cup: 1, bowl: 1 };
+  var stop = { the: 1, vs: 1, at: 1, and: 1, game: 1, live: 1, cup: 1, bowl: 1, world: 1, canada: 1, united: 1, states: 1, american: 1, national: 1, open: 1, series: 1, championship: 1, classic: 1, night: 1, day: 1, show: 1, network: 1 };
   return String(title || "").replace(/[^A-Za-z0-9' ]+/g, " ").split(/\s+/).filter(function (w) { return w.length >= 4 && !stop[w.toLowerCase()] && !/^\d+$/.test(w); }).slice(0, 3).map(function (w) { return [w.toUpperCase(), 5]; });
 }
 function nf430FeedEvents(doc) {
@@ -628,6 +627,85 @@ function nf430SortLiveFirst(a, b, now) {
   return (la - lb) || (la === 0 ? (b.sig - a.sig) : 0) || (b.sig - a.sig) || (a.start - b.start);
 }
 
+/* ---------- importance ranking ---------- */
+function nf430Importance(e) {
+  if (!e) return 0;
+  var title = nf430Blob(e);
+  var low = title.toLowerCase();
+  if (/\breplay\b|re-?run|highlights?|encore/.test(low)) return 26;
+  var canadaWj = /world juniors/.test(low) && /\bcanada\b/.test(low);
+  var medalWj = /world juniors/.test(low) && /medal|gold|bronze|final/.test(low);
+  if (/super bowl/.test(low)) return 100;
+  if (/world juniors/.test(low)) {
+    if (canadaWj || medalWj) return 93;
+    return 78;
+  }
+  if (/olympics?|winter games|summer games|paralympics|opening ceremony|closing ceremony/.test(low) && !/world juniors/.test(low)) return 96;
+  if (/fifa|world cup/.test(low) && !/cricket/.test(low)) return 95;
+  if (/stanley cup|nba finals|world series|championship series|nba championship/.test(low)) return 94;
+  if (/new year'?s|rockin'? eve|ball drop|times square/.test(low)) return 94;
+  if (/oscars?|academy awards|grammys?|golden globes?/.test(low)) return 91;
+  if (/\bufc\s*\d{2,3}\b/.test(low)) return 93;
+  if (/boxing/.test(low) && /title|championship|heavyweight|undisputed/.test(low)) return 91;
+
+  if (/winter classic|stadium series/.test(low)) return 84;
+  if (/\bufc\b/.test(low) && /fight night/.test(low)) return 80;
+  if (/\bwwe\b|\baew\b|royal rumble|wrestlemania/.test(low)) return 82;
+  if (/formula|\bf1\b|grand prix|daytona 500|indy ?500/.test(low)) return 80;
+  if (/wimbledon|australian open|french open|us open|masters tournament|pga championship|the open championship/.test(low)) return 78;
+  if (/playoff|bowl game|rose bowl|sugar bowl|orange bowl|cotton bowl|fiesta bowl|peach bowl|final four|march madness|conference final/.test(low)) return 76;
+  if (/\b(canucks|oilers|maple leafs|flames|canadiens|jets|senators)\b/.test(low)) return 74;
+
+  if (/\bnhl\b|\bnba\b|\bnfl\b|\bmlb\b|premier league|\bmls\b/.test(low) || e.lg === "NHL" || e.lg === "NBA" || e.lg === "NFL" || e.lg === "MLB") return 58;
+  if (/college|ncaa|duke|wildcats/.test(low) || e.lg === "NCAAF" || e.lg === "NCAAB") return 52;
+  if (/nascar|motorsport|\bufc\b|boxing|fight/.test(low)) return 56;
+
+  var sig = e.sig || 50;
+  if (e.major430 && sig >= 88) return Math.max(90, Math.min(96, sig));
+  if (sig >= 80) return Math.min(86, Math.max(70, sig - 4));
+  if (sig >= 60) return Math.min(68, Math.max(46, sig - 8));
+  if (sig < 45) return Math.max(18, sig);
+  return 42;
+}
+function nf430ImportanceTier(e) {
+  var s = nf430Importance(e);
+  if (s >= 90) return 1;
+  if (s >= 70) return 2;
+  if (s >= 45) return 3;
+  return 4;
+}
+function nf430CmpImportance(a, b, now) {
+  var ia = nf430Importance(a), ib = nf430Importance(b);
+  if (ib !== ia) return ib - ia;
+  var la = ev4Live(a, now) ? 0 : 1, lb = ev4Live(b, now) ? 0 : 1;
+  if (la !== lb) return la - lb;
+  return (a.start - b.start);
+}
+function nf430CmpBucket(a, b) {
+  var d = nf430Importance(b) - nf430Importance(a);
+  if (d) return d;
+  return (a.start - b.start) || 0;
+}
+
+function nf430PushWhen(pushSec, list, now) {
+  var todayK = dayKey(now), tomK = dayKey(now + 86400000), wkEnd = now + 7.2 * 86400000;
+  var live = [], tonight = [], tomorrow = [], week = [], later = [];
+  (list || []).forEach(function (e) {
+    if (ev4Live(e, now)) { live.push(e); return; }
+    var k = dayKey(e.start);
+    if (k === todayK) tonight.push(e);
+    else if (k === tomK) tomorrow.push(e);
+    else if (e.start <= wkEnd) week.push(e);
+    else later.push(e);
+  });
+  live.sort(nf430CmpBucket); tonight.sort(nf430CmpBucket); tomorrow.sort(nf430CmpBucket); week.sort(nf430CmpBucket); later.sort(nf430CmpBucket);
+  pushSec("LIVE NOW", live);
+  pushSec("TONIGHT", tonight);
+  pushSec("TOMORROW", tomorrow);
+  pushSec("THIS WEEK", week);
+  pushSec("UPCOMING", later);
+}
+
 function nf430RowsForTab(tabId, list, now) {
   now = now || Date.now();
   list = list || [];
@@ -645,34 +723,30 @@ function nf430RowsForTab(tabId, list, now) {
   }
 
   if (tabId === "major") {
-    var liveMaj = [], upMaj = [];
+    var maj = [];
     list.forEach(function (e) {
       var cat = nf430CatOf(e);
-      var isMaj = e.sig >= 80 || e.major430 || cat === "combat" || cat === "olympics" || cat === "holiday" || cat === "award" || cat === "music" || cat === "space";
-      if (!isMaj) return;
-      if (ev4Live(e, now)) liveMaj.push(e); else upMaj.push(e);
+      var imp = nf430Importance(e);
+      var isMaj = imp >= 70 || e.sig >= 80 || e.major430 || cat === "combat" || cat === "olympics" || cat === "holiday" || cat === "award" || cat === "music" || cat === "space";
+      if (isMaj) maj.push(e);
     });
-    liveMaj.sort(function (a, b) { return (b.sig - a.sig) || (a.start - b.start); });
-    upMaj.sort(function (a, b) { return (a.start - b.start) || (b.sig - a.sig); });
-    pushSec("\u25CF Live Major Events", liveMaj);
-    pushSec("\u2605 Featured & Upcoming Marquee", upMaj);
+    maj.sort(function (a, b) { return nf430CmpImportance(a, b, now); });
+    if (maj.length) {
+      rows.push({ hdr: true, title: "TOP EVENTS", tag: "Ranked by importance" });
+      maj.forEach(function (e) { rows.push({ ev4: e, ev: true, it: e }); });
+    }
     if (!rows.length && list.length) {
-      var fallback = list.slice().sort(function (a, b) { return nf430SortLiveFirst(a, b, now); }).slice(0, 20);
-      pushSec("\u2605 Top Events", fallback);
+      var fallback = list.slice().sort(function (a, b) { return nf430CmpImportance(a, b, now); }).slice(0, 20);
+      pushSec("TOP EVENTS", fallback, "Ranked by importance");
     }
     return rows;
   }
 
   if (tabId === "live") {
-    var lvMaj = [], lvRest = [];
-    list.forEach(function (e) {
-      if (!ev4Live(e, now)) return;
-      if (e.sig >= 80) lvMaj.push(e); else lvRest.push(e);
-    });
-    lvMaj.sort(function (a, b) { return (b.sig - a.sig) || (a.start - b.start); });
-    lvRest.sort(function (a, b) { return (b.sig - a.sig) || (a.start - b.start); });
-    pushSec("\u2605 Live Major Events", lvMaj);
-    pushSec("\u25CF On Right Now", lvRest);
+    var lvAll = [];
+    list.forEach(function (e) { if (ev4Live(e, now)) lvAll.push(e); });
+    lvAll.sort(nf430CmpBucket);
+    pushSec("LIVE NOW", lvAll);
     return rows;
   }
 
@@ -687,12 +761,12 @@ function nf430RowsForTab(tabId, list, now) {
       else if (k === tomK) tomorrow.push(e);
       else { if (!days[k]) { days[k] = []; order.push(k); } days[k].push(e); }
     });
-    var byTime = function (a, b) { return (a.start - b.start) || (b.sig - a.sig); };
+    var byTime = nf430CmpBucket;
     tonight.sort(byTime); tomorrow.sort(byTime); marquee.sort(byTime); order.sort(function (a, b) { return a - b; });
-    pushSec("\uD83C\uDF19 Tonight", tonight);
-    pushSec("\u2600\uFE0F Tomorrow", tomorrow);
+    pushSec("TONIGHT", tonight);
+    pushSec("TOMORROW", tomorrow);
     order.forEach(function (k) { var l = days[k]; l.sort(byTime); pushSec(fmtDay(l[0].start), l); });
-    pushSec("\u2605 Upcoming Marquee Calendar", marquee);
+    pushSec("UPCOMING \u00B7 Marquee Calendar", marquee);
     return rows;
   }
 
@@ -704,9 +778,9 @@ function nf430RowsForTab(tabId, list, now) {
       if (cat !== "sports" && cat !== "olympics" && cat !== "motorsport" && cat !== "racquet") return;
       if (ev4Live(e, now)) liveSp.push(e); else upSp.push(e);
     });
-    combat.sort(function (a, b) { return nf430SortLiveFirst(a, b, now); });
-    liveSp.sort(function (a, b) { return (b.sig - a.sig) || (a.start - b.start); });
-    upSp.sort(function (a, b) { return (a.start - b.start) || (b.sig - a.sig); });
+    combat.sort(nf430CmpBucket);
+    liveSp.sort(nf430CmpBucket);
+    upSp.sort(nf430CmpBucket);
     pushSec("\uD83E\uDD4A UFC, Boxing & Combat", combat);
     pushSec("\u25CF Live Sports", liveSp);
     pushSec("\uD83D\uDCC5 Upcoming Sports", upSp);
@@ -721,9 +795,9 @@ function nf430RowsForTab(tabId, list, now) {
       else if (cat === "olympics") olys.push(e);
       else if (cat === "award" || cat === "special" || cat === "music" || cat === "space") awds.push(e);
     });
-    hols.sort(function (a, b) { return nf430SortLiveFirst(a, b, now); });
-    olys.sort(function (a, b) { return nf430SortLiveFirst(a, b, now); });
-    awds.sort(function (a, b) { return nf430SortLiveFirst(a, b, now); });
+    hols.sort(nf430CmpBucket);
+    olys.sort(nf430CmpBucket);
+    awds.sort(nf430CmpBucket);
     pushSec("\uD83C\uDF89 Holidays & New Year's Eve", hols);
     pushSec("\uD83C\uDFC5 Olympics & Global Events", olys);
     pushSec("\uD83C\uDFC6 Awards, Music & Big TV Specials", awds);
@@ -732,6 +806,230 @@ function nf430RowsForTab(tabId, list, now) {
 
   return rows;
 }
+
+/* ---------- channel matcher: broadcasters first, generic words never match alone ---------- */
+var NF430_GENERIC = {
+  world: 1, canada: 1, united: 1, states: 1, american: 1, national: 1, live: 1, cup: 1, open: 1,
+  series: 1, championship: 1, classic: 1, night: 1, day: 1, show: 1, tv: 1, network: 1, hd: 1,
+  "4k": 1, fhd: 1, uhd: 1, sd: 1, ca: 1, us: 1, uk: 1, the: 1, vs: 1, at: 1, and: 1, game: 1,
+  event: 1, events: 1, sports: 1, sport: 1, channel: 1, plus: 1, replay: 1, feed: 1, ppv: 1
+};
+
+var NF430_NETS = [
+  { key: "NHL NETWORK", alias: ["NHL NETWORK", "NHLN", "NHL NET", "NHL CHANNEL"], re: /NHL\s*(NETWORK|CHANNEL|NET)\b/, plus: /NHL\s*(NETWORK|CHANNEL)?\s*(\+|PLUS)/ },
+  { key: "SPORTSNET", alias: ["SPORTSNET", "SN", "SN1", "SN360", "SNE", "SNO", "SNP", "SNW"], re: /SPORTSNET/, plus: /SPORTSNET\s*(\+|PLUS)/ },
+  { key: "TSN", alias: ["TSN", "TSN1", "TSN2", "TSN3", "TSN4", "TSN5"], re: /\bTSN\s*[1-5]?\b/, plus: /\bTSN\s*(\+|PLUS)/ },
+  { key: "RDS", alias: ["RDS", "RDS2"], re: /\bRDS\s*2?\b/, plus: /\bRDS\s*(\+|PLUS)/ },
+  { key: "TVA SPORTS", alias: ["TVA SPORTS", "TVAS"], re: /TVA\s*SPORTS/, plus: /TVA\s*SPORTS\s*(\+|PLUS)/ },
+  { key: "CBC", alias: ["CBC"], re: /\bCBC\b(?!\s*NEWS)/, plus: /\bCBC\s*(\+|PLUS)/ },
+  { key: "ESPN", alias: ["ESPN", "ESPN2"], re: /\bESPN\s*2?\b(?!\s*(NEWS|DEPORTES))/, plus: /\bESPN\s*(\+|PLUS)/ },
+  { key: "ABC", alias: ["ABC"], re: /\bABC\b/, plus: null },
+  { key: "CBS", alias: ["CBS"], re: /\bCBS\b(?!\s*NEWS)/, plus: null },
+  { key: "NBC", alias: ["NBC"], re: /\bNBC\b(?!\s*NEWS)/, plus: null },
+  { key: "FOX", alias: ["FOX"], re: /\bFOX\b(?!\s*(NEWS|BUSINESS|WEATHER))/, plus: null },
+  { key: "TNT", alias: ["TNT"], re: /\bTNT\b/, plus: null },
+  { key: "CNN", alias: ["CNN"], re: /\bCNN\b/, plus: null },
+  { key: "CTV", alias: ["CTV"], re: /\bCTV\b/, plus: null },
+  { key: "CITY", alias: ["CITY", "CITYTV", "CITY TV"], re: /\bCITY\s*TV\b|\bCITYTV\b/, plus: null },
+  { key: "DAZN", alias: ["DAZN"], re: /\bDAZN\b/, plus: null },
+  { key: "BBC", alias: ["BBC"], re: /\bBBC\b/, plus: null }
+];
+
+function nf430NormNet(n) {
+  return String(n || "").toUpperCase().replace(/[^A-Z0-9+ ]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function nf430NetDef(n) {
+  var u = nf430NormNet(n);
+  if (!u) return null;
+  for (var i = 0; i < NF430_NETS.length; i++) {
+    var d = NF430_NETS[i];
+    if (d.key === u) return d;
+    for (var j = 0; j < d.alias.length; j++) if (d.alias[j] === u) return d;
+  }
+  if (/^TSN\s*[1-5]$/.test(u)) return NF430_NETS[2];
+  if (/^RDS/.test(u)) return NF430_NETS[3];
+  if (/SPORTSNET|^SN\b/.test(u)) return NF430_NETS[1];
+  if (/NHL/.test(u) && /NET|CHANNEL/.test(u)) return NF430_NETS[0];
+  var esc = u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return { key: u, alias: [u], re: new RegExp("\\b" + esc + "\\b"), plus: null };
+}
+function nf430Blob(e) {
+  if (!e) return "";
+  return [e.title, e.n, e.full, e.head, e.lgName, e.badge430, e.lg, e.feedCat].join(" ");
+}
+function nf430SportKind(e) {
+  var txt = nf430Blob(e);
+  if (/world juniors|\biihf\b|\bnhl\b|hockey|stanley cup|winter classic|stadium series/i.test(txt)) return "hockey";
+  if (/\bufc\b|\bmma\b|boxing|\bwwe\b|\baew\b|wrestl/i.test(txt)) return "combat";
+  if (/tennis|united cup|wimbledon|australian open/i.test(txt)) return "tennis";
+  if (/cricket/i.test(txt)) return "cricket";
+  if (/\bgolf\b|\bpga\b/i.test(txt)) return "golf";
+  if (/nascar|formula|\bF1\b|grand prix|daytona/i.test(txt)) return "motorsport";
+  if (/\bnfl\b|super bowl|college football|\bcfp\b/i.test(txt)) return "football";
+  if (/\bnba\b|basketball/i.test(txt)) return "basketball";
+  if (/\bmlb\b|baseball/i.test(txt)) return "baseball";
+  if (/fifa|soccer|premier league|champions league/i.test(txt)) return "soccer";
+  var cat = "";
+  try { cat = e ? nf430CatOf(e) : ""; } catch (x) { cat = ""; }
+  if (cat === "holiday" || cat === "award" || cat === "music" || cat === "special") return "special";
+  if (cat === "olympics" && !/world juniors/i.test(txt)) return "olympics";
+  return "sports";
+}
+function nf430CatText(ch) {
+  try {
+    var c = typeof chanCat === "function" ? chanCat(ch) : null;
+    if (!c) return "";
+    return [c.title, c.name, c.ltype, c.up, c.code].join(" ").toUpperCase();
+  } catch (e) { return ""; }
+}
+function nf430Conflict(kind, u, catTxt, listedLinear) {
+  if (listedLinear) return false;
+  var blob = (u + " " + catTxt).toUpperCase();
+  if (kind === "hockey") {
+    return /\bFIFA\b|WORLD CUP|SOCCER|\bTENNIS\b|UNITED CUP|CRICKET|FISHING|\bGOLF\b|\bUFC\b|\bMMA\b|BOXING|\bNFL\b|\bNBA\b|\bMLB\b|NASCAR|FORMULA|\bF1\b|\bREPLAY\b|DOCUMENTARY|\bA\s*&\s*E\b|\bHGTV\b|\bFOOD\b|CARTOON|\bMOVIES?\b|\bBBC\b/.test(blob);
+  }
+  if (kind === "soccer") return /HOCKEY|\bNHL\b|WORLD JUNIORS|\bTENNIS\b|CRICKET|FISHING|DOCUMENTARY|\bA\s*&\s*E\b/.test(blob);
+  if (kind === "tennis") return /HOCKEY|\bNHL\b|WORLD JUNIORS|\bFIFA\b|SOCCER|CRICKET|FISHING|DOCUMENTARY/.test(blob);
+  if (kind !== "special") return /FISHING|DOCUMENTARY|\bA\s*&\s*E\b/.test(blob) && !/\bUFC\b|BOXING|FIGHT|OLYMPIC/.test(u);
+  return false;
+}
+function nf430IsOverflow(u) {
+  if (/\b(TSN|RDS|SN|SPORTSNET|ESPN|DAZN)\s*(\+|PLUS)\b/.test(u)) return true;
+  if (/\(\s*(TSN|SN|SPORTSNET|RDS)\s*\+/.test(u)) return true;
+  if (/\bREPLAY\b/.test(u)) return true;
+  if (/\|/.test(u) && (/\bVS\.?\b|\b\d{4}-\d\d-\d\d\b|\b20\d\d\b|\b\d{1,2}:\d\d\b/.test(u))) return true;
+  return false;
+}
+function nf430LinearBroadcaster(u, def) {
+  if (!def || !def.re || !def.re.test(u)) return false;
+  if (def.plus && def.plus.test(u)) return false;
+  if (nf430IsOverflow(u)) return false;
+  return true;
+}
+function nf430TeamsOf(title) {
+  var t = String(title || "");
+  var m = t.match(/:\s*(.+?)\s+(?:vs\.?|v\.|at)\s+(.+)$/i) || t.match(/^(.+?)\s+(?:vs\.?|at)\s+(.+)$/i);
+  if (!m) return [];
+  return [m[1], m[2]].map(function (x) { return String(x).replace(/\s+/g, " ").trim().toUpperCase(); }).filter(Boolean);
+}
+function nf430PhraseIn(hay, phrase) {
+  var p = String(phrase || "").toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!p) return false;
+  var h = " " + String(hay || "").toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").replace(/\s+/g, " ") + " ";
+  return h.indexOf(" " + p + " ") >= 0;
+}
+function nf430TeamHit(u, tm) {
+  if (tm === "UNITED STATES" || tm === "USA") return nf430PhraseIn(u, "UNITED STATES") || /\bUSA\b/.test(u);
+  return nf430PhraseIn(u, tm);
+}
+function nf430DistinctiveTeam(tm) {
+  if (!tm) return false;
+  if (tm === "UNITED STATES" || tm === "USA") return true;
+  var parts = tm.split(/\s+/);
+  if (parts.length === 1 && NF430_GENERIC[tm.toLowerCase()]) return false;
+  return tm.length >= 3;
+}
+function nf430EventSpecific(e, q, u) {
+  var title = String((e && (e.title || e.n)) || "");
+  var teams = nf430TeamsOf(title);
+  var hits = teams.filter(function (tm) { return nf430TeamHit(u, tm); });
+  var strong = hits.filter(nf430DistinctiveTeam);
+  var tourney = /WORLD JUNIORS|\bIIHF\b/.test(u);
+  if (teams.length >= 2) {
+    if (/\bVS\.?\b/.test(u) && hits.length === 0) return null;
+    if (hits.length >= 2) return { s: 62, why: hits.map(function (t) { return t.toLowerCase(); }) };
+    if (strong.length >= 1) return { s: 52, why: strong.map(function (t) { return t.toLowerCase(); }) };
+    return null;
+  }
+  if (tourney && /world juniors|iihf/i.test(nf430Blob(e)) && !/\bVS\.?\b/.test(u)) return { s: 34, why: ["world juniors"] };
+  var words = ((q && q.words) || []).concat([]);
+  var dist = [];
+  words.forEach(function (w) {
+    var raw = String(Array.isArray(w) ? w[0] : w).toUpperCase();
+    if (!raw || NF430_GENERIC[raw.toLowerCase()]) return;
+    if (raw.length < 3) return;
+    if (nf430PhraseIn(u, raw)) dist.push(raw);
+  });
+  title.toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").split(/\s+/).forEach(function (w) {
+    if (w.length < 4 || NF430_GENERIC[w.toLowerCase()]) return;
+    if (nf430PhraseIn(u, w) && dist.indexOf(w) < 0) dist.push(w);
+  });
+  if (dist.length) return { s: 30 + dist.length * 4, why: dist.map(function (x) { return x.toLowerCase(); }) };
+  return null;
+}
+function nf430NetsOf(e, q) {
+  var nets = [];
+  function add(n) { n = String(n || "").trim(); if (n && nets.indexOf(n) < 0) nets.push(n); }
+  ((e && e.nets) || []).forEach(add);
+  ((q && q.nets) || []).forEach(add);
+  return nets;
+}
+function nf430MatchEvent(e, q) {
+  q = q || (e && e.q) || (typeof gameQuery === "function" && e ? gameQuery(e) : {}) || {};
+  var out = [], seen = {};
+  if (e && e.chs && e.chs.length) {
+    e.chs.forEach(function (ch) {
+      if (!ch || seen[ch.id]) return;
+      if (typeof chanOK === "function" && !chanOK(ch)) return;
+      seen[ch.id] = 1;
+      out.push({ ch: ch, s: 90, why: ["event feed"] });
+    });
+  }
+  if (typeof CH === "undefined" || !CH.all) return out;
+  var kind = nf430SportKind(e);
+  var defs = nf430NetsOf(e, q).map(nf430NetDef).filter(Boolean);
+  CH.all.forEach(function (ch) {
+    if (!ch || seen[ch.id]) return;
+    if (typeof chanOK === "function" && !chanOK(ch)) return;
+    var u = String(ch.up || ch.n || "").toUpperCase();
+    var catTxt = nf430CatText(ch);
+    var overflow = nf430IsOverflow(u);
+    var broadcaster = null;
+    if (!overflow) {
+      for (var i = 0; i < defs.length; i++) {
+        if (nf430LinearBroadcaster(u, defs[i])) { broadcaster = defs[i]; break; }
+      }
+    }
+    if (nf430Conflict(kind, u, catTxt, !!broadcaster)) return;
+    var specific = nf430EventSpecific(e, q, u);
+    if (overflow && !specific) return;
+    if (!broadcaster && !specific) return;
+    var s = 0, why = [];
+    if (specific) { s += specific.s; why = why.concat(specific.why); }
+    if (broadcaster) {
+      s += specific ? 16 : 48;
+      why.push(broadcaster.key);
+      var num = u.match(/\b(?:TSN|RDS)\s*([1-5])\b/);
+      if (num) s += (6 - (+num[1])) * 0.3;
+    }
+    if (typeof qualityBonus === "function") s += qualityBonus(ch);
+    seen[ch.id] = 1;
+    out.push({ ch: ch, s: s, why: why, kind: specific ? "event" : "broadcaster" });
+  });
+  out.sort(function (a, b) { return b.s - a.s; });
+  return out.slice(0, 12);
+}
+function nf430LooksGenericOnly(m) {
+  var why = (m && m.why) || [];
+  if (!why.length) return false;
+  return why.every(function (w) { return !!NF430_GENERIC[String(w).toLowerCase()]; });
+}
+if (typeof matchChannels === "function") {
+  var _matchChannels431 = matchChannels;
+  matchChannels = function (q) {
+    var ev = null;
+    try {
+      if (typeof PK !== "undefined" && PK && PK.item && (PK.item.t === "event" || PK.item.t === "game" || PK.item.feed430 || PK.item.cal430 || PK.item.nets)) ev = PK.item;
+    } catch (e0) {}
+    if (ev) {
+      try { return nf430MatchEvent(ev, q || ev.q); } catch (e1) {}
+    }
+    var res = [];
+    try { res = _matchChannels431(q) || []; } catch (e2) { res = []; }
+    return res.filter(function (m) { return !nf430LooksGenericOnly(m); });
+  };
+}
+
 
 /* ---------- channel matching (dead channels filtered via chanOK) + activation ---------- */
 var _ev4Match430 = typeof ev4Match === "function" ? ev4Match : null;
@@ -749,7 +1047,7 @@ if (_ev4Match430) {
     }
     if (CH.all && m.length < 5) {
       try {
-        var extra = matchChannels(e.q || gameQuery(e)).slice(0, 6);
+        var extra = nf430MatchEvent(e, e.q || (typeof gameQuery === "function" ? gameQuery(e) : null)).slice(0, 8);
         extra.forEach(function (x) {
           if (!x || !x.ch || seen[x.ch.id]) return;
           if (typeof chanOK === "function" && !chanOK(x.ch)) return;
@@ -757,7 +1055,7 @@ if (_ev4Match430) {
         });
       } catch (x) {}
     }
-    m = m.slice(0, 6);
+    m = m.slice(0, 10);
     if (CH.all) { e._m430 = m; e._mv430 = CH.all; }
     return m;
   };
@@ -817,13 +1115,17 @@ function nf430JumpAllChannels() {
 }
 
 function nf430ChanLabel(e) {
+  if (e.nets && e.nets.length) return e.nets.slice(0, 3).join(", ");
   if (typeof CH !== "undefined" && CH.all) {
     var m = ev4Match(e);
-    if (m.length === 1) return m[0].ch.n;
-    if (m.length > 1) return m[0].ch.n + " (+" + (m.length - 1) + ")";
+    if (m.length) return m[0].ch.n + (m.length > 1 ? " (+" + (m.length - 1) + ")" : "");
   }
-  if (e.nets && e.nets.length) return e.nets.slice(0, 3).join(", ");
   return "";
+}
+function nf430NoFeedText(e) {
+  var nets = (e && e.nets) || [];
+  if (nets.length) return "No exact feed yet — check " + nets.slice(0, 3).join(", ");
+  return "No exact feed yet";
 }
 
 function nf430TimePill(e, now) {
@@ -831,9 +1133,8 @@ function nf430TimePill(e, now) {
   if (e.timeTba) return { top: fmtDay(e.start), sub: "Time TBA", live: false };
   if (ev4Live(e, now)) return { top: "LIVE", sub: e.detail ? String(e.detail).slice(0, 14) : "ON NOW", live: true };
   var s = Math.max(60, Math.round((e.start - now) / 1000));
-  if (s < 3600) return { top: "In " + Math.round(s / 60) + "m", sub: fmtClock(e.start), live: false };
-  if (s < 86400 && dayKey(e.start) === dayKey(now)) return { top: "In " + Math.floor(s / 3600) + "h " + Math.round((s % 3600) / 60) + "m", sub: fmtClock(e.start), live: false };
-  return { top: fmtDay(e.start), sub: fmtClock(e.start), live: false };
+  if (dayKey(e.start) === dayKey(now)) return { top: fmtClock(e.start), sub: s < 3600 ? "In " + Math.max(1, Math.round(s / 60)) + "m" : "Today", live: false };
+  return { top: fmtClock(e.start), sub: fmtDay(e.start), live: false };
 }
 
 /* Hook lgBuildGroups: rename up420 to "★ Live & Upcoming" and remove redundant old "events" tile */
@@ -895,7 +1196,7 @@ if (typeof lgRowEl === "function") {
     else if (e.head) meta.appendChild(ce("span", "nf430-sub", e.head));
     m.appendChild(meta);
     row.appendChild(m);
-    if (e.sig >= 80) row.appendChild(ce("div", "ev4-star", "\u2605"));
+    if (nf430Importance(e) >= 90) { row.appendChild(ce("div", "ev4-star", "\u2605")); row.appendChild(ce("span", "nf430-major", "MAJOR")); }
     return row;
   };
 }
@@ -905,15 +1206,20 @@ if (typeof lgDrawChans === "function") {
   var _lgDrawChans430 = lgDrawChans;
   lgDrawChans = function () {
     var g = LG.groups[LG.gi];
-    if (!g || g.id !== "up420") return _lgDrawChans430.apply(this, arguments);
+    if (!g || g.id !== "up420") {
+      try { if (LG.el && LG.el.classList) LG.el.classList.remove("nf430-live"); } catch (eC0) {}
+      return _lgDrawChans430.apply(this, arguments);
+    }
     var box = lgQ("lg-c"); box.textContent = "";
     var all = nf430AllEvents();
     var liveCount = all.filter(function (e) { return ev4Live(e); }).length;
 
     /* Header */
-    var hd = ce("div", "lg-h nf430-h", "\u2605 Live & Upcoming");
-    var evCount = LG.rows.filter(function (r) { return r.ev4; }).length;
-    hd.appendChild(ce("span", "lg-cnt", evCount + (evCount === 1 ? " event" : " events") + " \u00B7 " + (typeof tzLabel === "function" ? tzLabel() : "local")));
+    try { if (LG.el && LG.el.classList) LG.el.classList.add("nf430-live"); } catch (eC) {}
+    var hd = ce("div", "lg-h nf430-h");
+    hd.appendChild(ce("span", "nf430-title", "Live & Upcoming"));
+    var upCount = all.filter(function (e) { return !ev4Live(e); }).length;
+    hd.appendChild(ce("span", "lg-cnt nf430-cnt", liveCount + " live · " + upCount + " upcoming"));
     box.appendChild(hd);
 
     /* Top Filter Bar */
@@ -950,28 +1256,62 @@ if (typeof lgDrawChans === "function") {
   };
 }
 
-/* Hook lgPreview: show helpful preview for jumpAll row and upgraded hint for multi-feed events */
+/* Hook lgPreview: compact detail pane, no bulky icon tile */
 if (typeof lgPreview === "function") {
   var _lgPreview430 = lgPreview;
   lgPreview = function () {
     var r = lgFocusRow();
-    if (r && r.jumpAll) {
-      var box = lgQ("lg-p"); box.textContent = ""; box.className = "lg-p ev4p";
-      var top = ce("div", "ev4p-top"); top.appendChild(ce("div", "ev4p-ic", "\uD83D\uDCFA")); box.appendChild(top);
-      box.appendChild(ce("div", "ev4p-title", "Full Live TV Guide"));
-      box.appendChild(ce("div", "lgp-time", "Browse every channel by category, country or favorites"));
-      box.appendChild(ce("div", "lgp-hint", "OK  open All Channels"));
-      return;
-    }
-    _lgPreview430.apply(this, arguments);
-    if (r && r.ev4) {
-      var m = ev4Match(r.ev4);
-      var hint = lgQ("lg-p").getElementsByClassName("lgp-hint")[0];
-      if (hint) {
-        hint.textContent = m.length > 1
-          ? ("OK  pick channel (" + m.length + " feeds)     1-" + Math.min(3, m.length) + "  quick tune")
-          : m.length === 1 ? "OK  watch now" : "OK  find channels";
+    if (!r || !r.ev4 || (typeof LG !== "undefined" && LG.gid !== "up420")) {
+      if (r && r.jumpAll) {
+        var jb = lgQ("lg-p"); jb.textContent = ""; jb.className = "lg-p ev4p nf430-pv";
+        jb.appendChild(ce("div", "ev4p-title", "Full Live TV Guide"));
+        jb.appendChild(ce("div", "lgp-time", "Browse every channel by category"));
+        jb.appendChild(ce("div", "lgp-hint", "OK  open All Channels"));
+        return;
       }
+      return _lgPreview430.apply(this, arguments);
+    }
+    var box = lgQ("lg-p"), e = r.ev4, live = ev4Live(e);
+    box.textContent = "";
+    box.className = "lg-p ev4p nf430-pv";
+    var cb = nf430CatBadge(e);
+    var kick = ce("div", "nf430-pv-kicker");
+    if (live) kick.appendChild(ce("span", "nf430-pv-live", "LIVE"));
+    else kick.appendChild(ce("span", "nf430-pv-cd", typeof countdown === "function" ? countdown(e.start) : ""));
+    kick.appendChild(ce("span", "nf430-pill " + cb.cls, cb.txt));
+    if (nf430Importance(e) >= 90) kick.appendChild(ce("span", "nf430-major", "MAJOR"));
+    box.appendChild(kick);
+    box.appendChild(ce("div", "nf430-pv-title", e.title));
+    var when = live ? "On now" : ((typeof fmtWhen === "function" ? fmtWhen(e.start) : ""));
+    box.appendChild(ce("div", "nf430-pv-when", when));
+    var nets = e.nets || [];
+    if (nets.length) {
+      box.appendChild(ce("div", "nf430-pv-lab", "BROADCAST"));
+      var nb = ce("div", "nf430-nets");
+      nets.slice(0, 4).forEach(function (n) { nb.appendChild(ce("span", "nf430-net", n)); });
+      box.appendChild(nb);
+    }
+    var summary = e.head || e.info || "";
+    if (summary) box.appendChild(ce("div", "nf430-pv-sum", summary));
+    box.appendChild(ce("div", "nf430-pv-lab", "WATCH ON"));
+    var m = [];
+    try { m = ev4Match(e) || []; } catch (xM) { m = []; }
+    if (typeof CH !== "undefined" && !CH.all) box.appendChild(ce("div", "nf430-pv-none", "Loading channels\u2026"));
+    else if (!m.length) box.appendChild(ce("div", "nf430-pv-none", nf430NoFeedText(e)));
+    else m.slice(0, 4).forEach(function (x, i) {
+      var line = ce("div", "nf430-pv-ch" + (i === 0 ? " best" : ""));
+      line.appendChild(ce("span", "nf430-pv-n", String(i + 1)));
+      var tx = ce("div", "nf430-pv-tx");
+      tx.appendChild(ce("div", "nf430-pv-cn", x.ch.n));
+      tx.appendChild(ce("div", "nf430-pv-why", x.kind === "event" || (x.why && x.why.indexOf("event feed") >= 0) ? "Event feed" : (x.why && x.why.length ? "Broadcaster \u00B7 " + x.why[x.why.length - 1] : "Matched feed")));
+      line.appendChild(tx);
+      line.appendChild(ce("span", "nf430-pv-key", i < 3 ? String(i + 1) : ""));
+      box.appendChild(line);
+    });
+    box.appendChild(ce("div", "lgp-hint", m.length > 1 ? "OK  pick channel    1-" + Math.min(3, m.length) + "  quick tune" : m.length === 1 ? "OK  watch" : "OK  find channels"));
+    if (typeof CH !== "undefined" && !CH.all && typeof EV4 !== "undefined" && !EV4.wait) {
+      EV4.wait = 1;
+      ensureIndex().then(function () { EV4.wait = 0; if (lgShown() && lgFocusRow() === r) lgPreview(); }, function () { EV4.wait = 0; });
     }
   };
 }

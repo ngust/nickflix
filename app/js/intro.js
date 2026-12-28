@@ -127,9 +127,31 @@ function niCanvas(root, w, h, cls) { var c = document.createElement("canvas"); c
 function niLoop(root, draw) {
   root._draw = draw;
   root._start = function () {
-    var t0 = Date.now(), alive = true, raf = window.requestAnimationFrame ? function (f) { window.requestAnimationFrame(f); } : function (f) { setTimeout(f, 16); };
+    var alive = true, started = false, last = 0, elapsed = 0;
+    var raf = window.requestAnimationFrame ? function (f) { window.requestAnimationFrame(f); } : function (f) { setTimeout(f, 16); };
     root._stop = function () { alive = false; };
-    (function fr() { if (!alive || !root.parentNode) return; try { draw((Date.now() - t0) / 1000); } catch (e) { alive = false; return; } raf(fr); })();
+    root._t = function () { return elapsed; };
+    function step() {
+      if (!alive || !root.parentNode) return;
+      var now = (window.performance && performance.now) ? performance.now() : Date.now();
+      if (!started) {
+        started = true; last = now; elapsed = 0;
+      } else {
+        var rawDt = Math.max(0, (now - last) / 1000);
+        last = now;
+        /* clamp single-frame boot/GC hitches so the opening seconds are never skipped */
+        var cap = elapsed < 1.2 ? 0.06 : 0.10;
+        elapsed += Math.min(rawDt, cap);
+      }
+      try { draw(elapsed); } catch (e) { alive = false; return; }
+      if (root._maxLen && elapsed >= root._maxLen && root._onDone) {
+        alive = false;
+        try { root._onDone(); } catch (e2) {}
+        return;
+      }
+      raf(step);
+    }
+    raf(step);
   };
 }
 /* text mask of the word NICKFLIX on a cols x rows grid, fitted into box [x, y, w, h] (cells) */
@@ -320,10 +342,13 @@ function introSound(hit) {
   var AC = window.AudioContext || window.webkitAudioContext; if (!AC) { introLog("audio=unsupported"); return; }
   var ctx; try { ctx = new AC(); } catch (e) { introLog("audio=error " + e); return; }
   NFI.ctx = ctx;
-  introSynth(ctx, ctx.destination, ctx.currentTime + 0.05 + Math.max(0, (hit || 0.8) - 0.8));
-  var log = function () { introLog("audio=" + ctx.state + " t=" + ctx.currentTime.toFixed(2)); };
-  if (ctx.state === "suspended" && ctx.resume) ctx.resume().then(log, log); else log();
-  setTimeout(log, 1500);
+  var sched = function () {
+    if (NFI.ctx !== ctx || !NFI.on) return;
+    try { introSynth(ctx, ctx.destination, ctx.currentTime + 0.04 + Math.max(0, (hit || 0.8) - 0.8)); } catch (e) {}
+    introLog("audio=" + ctx.state + " t=" + ctx.currentTime.toFixed(2));
+  };
+  if (ctx.state === "suspended" && ctx.resume) ctx.resume().then(sched, sched); else sched();
+  setTimeout(function () { if (NFI.ctx === ctx) introLog("audio=" + ctx.state + " t=" + ctx.currentTime.toFixed(2)); }, 1500);
 }
 function introStopSound() {
   var ctx = NFI.ctx; if (!ctx) return; NFI.ctx = null;
@@ -341,6 +366,12 @@ function introEnd(skipped) {
   el.classList.add("ni-out"); setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 320);
 }
 function introKey(e) { e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); introEnd(true); }
+function niWhenReady(cb) {
+  var raf = window.requestAnimationFrame ? function (f) { window.requestAnimationFrame(f); } : function (f) { setTimeout(f, 16); };
+  var go = function () { raf(function () { raf(cb); }); };
+  if (typeof window.nfiAssetsReady === "function") window.nfiAssetsReady(go);
+  else go();
+}
 function playIntro(opts) {
   opts = opts || {};
   if (!opts.force && !introEnabled()) { introLog("disabled"); return; }
@@ -349,10 +380,20 @@ function playIntro(opts) {
   var mt = introMeta(v); NFI.len = mt.len;
   var el = introBuild(v); NFI.el = el; document.body.appendChild(el);
   window.addEventListener("keydown", introKey, true);
-  if (!opts.silent) { try { introSound(mt.hit); } catch (e) { introLog("audio=error " + e); } }
-  void el.offsetWidth; el.classList.add("ni-go");
-  try { if (el._start) el._start(); } catch (e) { introLog("theme error " + e); }
-  if (!opts.noEnd) NFI.t.push(setTimeout(function () { introEnd(false); }, mt.len * 1000));
+  /* Wait for logo assets + 2 animation frames so TV boot/paint never eats the opening seconds */
+  var kick = function () {
+    if (!NFI.on || NFI.el !== el || !el.parentNode) return;
+    if (!opts.silent) { try { introSound(mt.hit); } catch (e) { introLog("audio=error " + e); } }
+    void el.offsetWidth; el.classList.add("ni-go");
+    if (!opts.noEnd) {
+      el._maxLen = mt.len;
+      el._onDone = function () { introEnd(false); };
+    }
+    try { if (el._start) el._start(); } catch (e) { introLog("theme error " + e); }
+    /* Safety ceiling for CSS-only themes (no _start) or stalled rAF */
+    if (!opts.noEnd) NFI.t.push(setTimeout(function () { introEnd(false); }, Math.round(mt.len * 1000) + (el._start ? 2500 : 80)));
+  };
+  niWhenReady(kick);
 }
 /* 4.26: start once the whole page (incl. later theme files such as nf426_intros.js) has loaded, so the random pick sees all themes */
 if (!window.NFI_PREVIEW) { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { playIntro(); }); else playIntro(); }

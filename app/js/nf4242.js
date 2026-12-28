@@ -74,15 +74,23 @@ playMini = function (opts) {
   if (!v || typeof introBuild !== "function" || typeof introMeta !== "function") return _playMini4242.apply(this, arguments);
   try {
     if (NFM.on) miniEnd(true);
-    var mt = introMeta(v), skip = Math.max(0, mt.hit - 0.36);
+    var mt = introMeta(v), lead = Math.min(mt.hit, 1.15), skip = Math.max(0, mt.hit - lead);
     var el = introBuild(v); el.classList.add("n6-mini"); el.setAttribute("data-mini", v);
     if (el._draw) { var d = el._draw; niLoop(el, function (t) { return d(t + skip); }); }
     NFM.on = true; NFM.el = el; NFM.v = v; document.body.appendChild(el);
-    if (!opts.silent) miniSound();
-    void el.offsetWidth; el.classList.add("ni-go");
-    if (skip > 0 && el.getAnimations) { try { el.getAnimations({ subtree: true }).forEach(function (a) { try { a.currentTime = (a.currentTime || 0) + skip * 1000; } catch (e3) {} }); } catch (e2) {} }
-    try { if (el._start) el._start(); } catch (e4) {}
-    if (!opts.noEnd) NFM.t.push(setTimeout(function () { miniEnd(false); }, NFM.LEN * 1000));
+    var kick = function () {
+      if (!NFM.on || NFM.el !== el || !el.parentNode) return;
+      if (!opts.silent) miniSound(lead);
+      void el.offsetWidth; el.classList.add("ni-go");
+      if (skip > 0 && el.getAnimations) { try { el.getAnimations({ subtree: true }).forEach(function (a) { try { a.currentTime = (a.currentTime || 0) + skip * 1000; } catch (e3) {} }); } catch (e2) {} }
+      if (!opts.noEnd) {
+        el._maxLen = NFM.LEN;
+        el._onDone = function () { miniEnd(false); };
+      }
+      try { if (el._start) el._start(); } catch (e4) {}
+      if (!opts.noEnd) NFM.t.push(setTimeout(function () { miniEnd(false); }, Math.round(NFM.LEN * 1000) + (el._start ? 2000 : 80)));
+    };
+    if (typeof niWhenReady === "function") niWhenReady(kick); else kick();
   } catch (e) {
     try { if (NFM.el && NFM.el.parentNode) NFM.el.parentNode.removeChild(NFM.el); } catch (x) {}
     NFM.on = false; NFM.el = null; return _playMini4242.apply(this, arguments);

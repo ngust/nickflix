@@ -54,3 +54,33 @@
 #nf-more .n430-ppl .mi-p{display:flex;gap:16px;margin-bottom:8px}
 #nf-more .n430-ppl .mi-p span{flex:none;min-width:160px}
 #nf-more .n430-side{max-width:720px}
+
+/* Sideways-browsable Reviews card */
+#nf-more .n430-rec{transition:border-color .15s,background .15s}
+#nf-more .n430-rec.f{border-color:#FFD400;background:rgba(255,212,0,.09);box-shadow:0 0 0 3px rgba(255,212,0,.22)}
+#nf-more .n430-rec-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+#nf-more .n430-rec-top .n430-rec-h{margin-bottom:0}
+#nf-more .n430-rev-nav{padding:5px 12px;border-radius:999px;background:rgba(255,255,255,.12);font:700 17px/1 sans-serif;color:#fff;letter-spacing:.5px}
+#nf-more .n430-rec.f .n430-rev-nav{background:#FFD400;color:#000}
+#nf-more .n430-rev-by{display:flex;align-items:center;gap:12px;margin-bottom:8px;font:700 19px/1.2 sans-serif;color:#ffd76a}
+#nf-more .n430-rev-by b{padding:3px 9px;border-radius:6px;background:rgba(255,255,255,.14);color:#fff;font-size:17px}
+#nf-more .n430-rev-body{font:500 21px/1.42 sans-serif;color:#ececf2;min-height:92px}
+#nf-more .n430-rev-dots{display:flex;gap:7px;margin-top:12px}
+#nf-more .n430-rev-dots i{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.25)}
+#nf-more .n430-rev-dots i.on{background:#FFD400;width:20px;border-radius:4px}
+#nf-more .n430-rec-foot{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+#nf-more .n430-rec-foot .n430-rec-src{margin-top:0}
+#nf-more .n430-rev-hint{font:700 16px/1 sans-serif;color:#9a9aa6}
+#nf-more .n430-rec.f .n430-rev-hint{color:#FFD400}
+
+/* Native proxy-backed YouTube trailer player */
+#nf-trailer .tr-meta{display:flex;align-items:center;gap:24px}
+#nf-trailer .tr-acct{padding:6px 14px;border-radius:999px;background:rgba(255,255,255,.12);font:700 20px/1 sans-serif;color:#e6e6ee}
+#nf-trailer .tr-vid{max-width:1680px;max-height:840px;width:100%;height:100%;background:#000;object-fit:contain}
+#nf-trailer .tr-aud{display:none}
+#nf-trailer .tr-msg{font:600 30px/1.4 sans-serif;color:#d6d6e0;text-align:center;max-width:1100px;padding:0 40px}
+#nf-trailer .tr-hud{flex:none;display:flex;align-items:center;gap:20px;padding:12px 60px 6px 60px;color:#fff}
+#nf-trailer .tr-state{font:700 21px/1 sans-serif;min-width:130px;color:#FFD400}
+#nf-trailer .tr-track{flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.22);overflow:hidden}
+#nf-trailer .tr-fill{height:100%;width:0;background:#e50914;border-radius:4px}
+#nf-trailer .tr-time{font:700 21px/1 sans-serif;font-variant-numeric:tabular-nums;min-width:140px;text-align:right;color:#d8d8e2}

@@ -4,7 +4,7 @@
    Live channels: off by default (separate toggle); never on channel up/down or reconnects (those use
    playURL, not startPlayback). Settings > App: "Intro before shows" / "...also before live channels". */
 "use strict";
-var NFM = { on: false, el: null, t: [], ctx: null, g: null, LEN: 2.25 };
+var NFM = { on: false, el: null, t: [], ctx: null, g: null, LEN: 3.0 };
 function miniEnabled() { try { return localStorage.getItem("nf_mini") !== "0"; } catch (e) { return true; } }
 function miniLiveEnabled() { try { return localStorage.getItem("nf_mini_live") === "1"; } catch (e) { return false; } }
 function miniBuild() {
@@ -60,13 +60,20 @@ function miniSynth(ctx, out, t0) {
   wn.connect(bp); bp.connect(wg); wg.connect(master); wg.connect(rev); wn.start(D); wn.stop(D + 1.0);
   return master;
 }
-function miniSound() {
+function miniSound(lead) {
   var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
   try {
     if (!NFM.ctx) NFM.ctx = new AC();
-    var ctx = NFM.ctx; if (ctx.state === "suspended" && ctx.resume) ctx.resume();
-    var bus = ctx.createGain(); bus.connect(ctx.destination); NFM.g = bus;
-    miniSynth(ctx, bus, ctx.currentTime + 0.04);
+    var ctx = NFM.ctx;
+    var extra = Math.max(0, (lead || 0.36) - 0.36);
+    var sched = function () {
+      if (!NFM.on) return;
+      try {
+        var bus = ctx.createGain(); bus.connect(ctx.destination); NFM.g = bus;
+        miniSynth(ctx, bus, ctx.currentTime + 0.04 + extra);
+      } catch (e2) {}
+    };
+    if (ctx.state === "suspended" && ctx.resume) ctx.resume().then(sched, sched); else sched();
   } catch (e) { try { console.log("NFMINI audio error " + e); } catch (e2) {} }
 }
 function miniStopSound(fast) {
@@ -107,8 +114,12 @@ window.addEventListener("load", function () {
   var _sp = startPlayback;
   startPlayback = function (title, urls, vod, resumeMs) {
     var want = false; try { want = miniWanted(urls, vod); } catch (e) {}
-    if (want) { try { playMini(); } catch (e) {} }
-    return _sp(title, urls, vod, resumeMs);              // playback starts underneath right away
+    if (want) {
+      try { playMini(); } catch (e) {}
+      /* Defer AVPlay open slightly so the intro paints frame 0 cleanly without main-thread stutter */
+      return setTimeout(function () { _sp(title, urls, vod, resumeMs); }, 90);
+    }
+    return _sp(title, urls, vod, resumeMs);
   };
   if (typeof closePlayer === "function") { var _cp = closePlayer; closePlayer = function () { miniEnd(true); return _cp.apply(this, arguments); }; }
 });

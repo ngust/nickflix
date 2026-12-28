@@ -154,10 +154,22 @@ function n3Pct(m) {
   return null;
 }
 /* pure: model + frame -> [{c: css class, t: text}] per line; the tank is drawn on the right of lines 2..9 */
+function n3SourceInfo(m) {
+  var src = String((m && m.source) || "").toLowerCase();
+  var pinned = !!(m && m.pinned);
+  var db = (m && m.debrid) || (typeof NF423 === "object" && NF423.st && NF423.st.debrid) || null;
+  var dbOn = !!(db && db.enabled);
+  if (src === "real-debrid") return { key: "real-debrid", label: "Real-Debrid", node: "REAL-DEBRID", debrid: "engaged", debridText: "Debrid Engaged" };
+  if (pinned || src === "local" || src === "downloaded") return { key: "local", label: "Local (NAS)", node: "LOCAL NAS", debrid: "local", debridText: "Downloaded" };
+  if (src === "live") return { key: "live", label: "Live TV", node: "LIVE TV", debrid: "none", debridText: "Live" };
+  if (src === "upstream") return { key: "iboostv", label: "iBoostv", node: "IBOOSTV", debrid: dbOn ? "fallback" : "off", debridText: dbOn ? "Debrid Fallback" : "Debrid Off" };
+  return { key: "provider", label: "iBoostv", node: "PROVIDER", debrid: dbOn ? "fallback" : "off", debridText: dbOn ? "Debrid Standby" : "Debrid Off" };
+}
 function n3ResModel() {
   var R = NF423.res, v = R.v || {}, title = String(P.title || "").replace(/\s+/g, " ");
   return { title: title, why: R.why, mode: R.mode, target: R.target, ahead_s: v.ahead_s, stored_mb: v.stored_mb, ahead_mb: v.ahead_mb, ratio: v.ratio, eta_s: v.eta_s, intake: v.intake_mbps, br: v.bitrate_mbps || v.play_mbps,
-    state: v.state, full: v.state === "full", at: P.resume || 0, since: Math.round((Date.now() - R.start) / 1000), outage_s: v.outage_s || 0 };
+    state: v.state, full: v.state === "full", at: P.resume || 0, since: Math.round((Date.now() - R.start) / 1000), outage_s: v.outage_s || 0,
+    source: v.source || "", pinned: !!v.pinned, debrid: (NF423.st && NF423.st.debrid) || null };
 }
 function n3ResLines(m, f) {
   var W = 50, pct = n3Pct(m), lv = pct == null ? ((f % 48) / 48) * 0.35 : pct / 100, rows = 6, filled = Math.floor(lv * rows + 1e-9), frac = lv * rows - filled;
@@ -170,7 +182,8 @@ function n3ResLines(m, f) {
   }
   var why = { paced: "provider is pacing this title \u2013 banking extra minutes", outage: "provider dropped out \u2013 holding your spot" + (m.at > 0 ? " at " + fmtTime(m.at) : ""),
     "4k": "4K on a slow provider \u2013 filling a deeper reserve", thin: "thin cushion \u2013 topping up the reserve", recover: "player hiccup \u2013 refilling before it resumes" + (m.at > 0 ? " at " + fmtTime(m.at) : "") }[m.why] || "building a bigger buffer";
-  var seg1 = 14, seg2 = 8, sp1 = m.state === "outage" ? 0 : Math.max(0.35, Math.min(2.5, m.ratio || 1)), p1 = "", p2 = "";
+  var si = n3SourceInfo(m);
+  var seg1 = Math.max(10, 14 - Math.max(0, si.node.length - 8)), seg2 = 8, sp1 = m.state === "outage" ? 0 : Math.max(0.35, Math.min(2.5, m.ratio || 1)), p1 = "", p2 = "";
   for (var i = 0; i < seg1; i++) { var ph = (i - f * sp1 * 0.5) % 5; if (ph < 0) ph += 5; p1 += m.state === "outage" ? (i % 4 === 1 ? "\u00D7" : "\u2504") : (ph < 1 ? "\u25AA" : "\u2550"); }
   for (var j = 0; j < seg2; j++) { var ph2 = (j - f * 0.5) % 4; if (ph2 < 0) ph2 += 4; p2 += (m.mode === "hold" || m.mode === "pause") ? (j === seg2 - 1 ? "\u2016" : "\u2550") : (ph2 < 1 ? "\u25AA" : "\u2550"); }
   var resv = m.ahead_s != null ? (m.ahead_s >= 90 ? (m.ahead_s / 60).toFixed(1) + " min" : Math.round(m.ahead_s) + " s") + " ahead" : (m.ahead_mb != null ? Math.round(m.ahead_mb) + " MB ahead" : "measuring\u2026");
@@ -181,8 +194,8 @@ function n3ResLines(m, f) {
   L.push([{ c: "sp", t: N3SP[Math.floor(f / 2) % 4] }, { c: "", t: " " }, { c: "hd", t: "nickflix" }, { c: "dim", t: " \u25B8 " }, { c: "rb", t: "reserve build" }, { c: "dim", t: "  \u00B7 " }, { c: "ti", t: m.title.length > 40 ? m.title.slice(0, 39) + "\u2026" : m.title }]);
   L.push([{ c: "dim", t: "  " + why }]);
   var left = [
-    [],
-    [{ c: "nd", t: "  PROVIDER " }, { c: m.state === "outage" ? "pw" : "pp", t: p1 + "\u25B6" }, { c: "nd", t: " NAS spool " }, { c: "pp", t: p2 + "\u25B6" }, { c: "nd", t: " TV" }],
+    [{ c: "dim", t: "  source   " }, { c: si.debrid === "engaged" ? "ok" : "v", t: si.label }, { c: "dim", t: "  \u00B7  " + si.debridText }],
+    [{ c: "nd", t: "  " + si.node + " " }, { c: m.state === "outage" ? "pw" : "pp", t: p1 + "\u25B6" }, { c: "nd", t: " NAS spool " }, { c: "pp", t: p2 + "\u25B6" }, { c: "nd", t: " TV" }],
     [],
     [{ c: "dim", t: "  reserve  " }, { c: "v", t: resv }, { c: "dim", t: disk ? "  \u00B7  " + disk : "" }],
     [{ c: "dim", t: "  speed    " }, { c: "v", t: speed }],

@@ -49,3 +49,33 @@
 #nf-scrub.sc-pz:not(.sc-on) .n4-keys{left:96px;right:96px;bottom:40px;gap:28px;font:500 22px/1 sans-serif;color:#c8c9d1}
 #nf-scrub.sc-pz:not(.sc-on) .n4-keys span{display:inline-flex;align-items:center}
 #nf-scrub.sc-pz:not(.sc-on) .n4-keys kbd{min-width:28px;padding:6px 10px;margin-right:10px;border-radius:8px;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.18);font:800 18px/1 sans-serif;color:#fff}
+
+/* source & Real-Debrid engaged badge */
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge{display:inline-flex;align-items:center;gap:10px;margin-top:16px;padding:8px 16px;border-radius:999px;background:rgba(12,12,16,.72);border:1.5px solid rgba(255,255,255,.18);font:600 20px/1 sans-serif;color:#e6e6ee}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge b{color:#fff;font-weight:800}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-sep{color:#8c8c99}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-dot{width:11px;height:11px;border-radius:50%;background:#9a9aa8}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge.db-engaged{border-color:rgba(45,212,191,.55);background:rgba(10,36,34,.78)}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge.db-engaged .n430-src-dot{background:#2dd4bf;box-shadow:0 0 10px rgba(45,212,191,.8)}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge.db-engaged .n430-src-db{color:#5eead4;font-weight:800}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge.db-local{border-color:rgba(96,165,250,.55);background:rgba(12,26,46,.78)}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge.db-local .n430-src-dot{background:#60a5fa}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge.db-local .n430-src-db{color:#93c5fd;font-weight:800}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge.db-fallback{border-color:rgba(251,191,36,.45)}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge.db-fallback .n430-src-dot{background:#fbbf24}
+#nf-scrub.sc-pz:not(.sc-on) .n430-src-badge.db-fallback .n430-src-db{color:#fde68a}
+
+/* expanded buffer details panel (shown when Buffer chip is focused) */
+#nf-scrub .n430-buf-panel.off{display:none}
+#nf-scrub.sc-pz:not(.sc-on) .n430-buf-panel{position:absolute;right:96px;top:192px;width:540px;padding:18px 22px;border-radius:16px;background:rgba(12,14,20,.90);border:2px solid rgba(255,212,0,.65);box-shadow:0 14px 40px rgba(0,0,0,.65);color:#e8e8f0;font-family:sans-serif}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-h{display:flex;justify-content:space-between;align-items:center;font:800 18px/1 sans-serif;letter-spacing:2px;text-transform:uppercase;color:#FFD400;margin-bottom:10px}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-h b{font:800 24px/1 sans-serif;color:#fff;letter-spacing:0}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-pipe{font:700 17px/1.2 monospace;color:#9fe3b8;margin-bottom:10px}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-bar{height:8px;border-radius:4px;background:rgba(255,255,255,.14);overflow:hidden;margin-bottom:14px}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-bar i{display:block;height:100%;background:#2dd4bf;border-radius:4px}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-grid div{display:flex;flex-direction:column;gap:3px}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-grid span{font:600 15px/1 sans-serif;text-transform:uppercase;letter-spacing:1px;color:#9898a8}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-grid b{font:700 19px/1.2 sans-serif;color:#fff}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-note{font:500 19px/1.4 sans-serif;color:#c8c8d4}
+#nf-scrub.sc-pz:not(.sc-on) .n430-bp-foot{margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12);font:600 16px/1 sans-serif;color:#ffd76a}

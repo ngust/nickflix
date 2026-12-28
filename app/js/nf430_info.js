@@ -149,9 +149,74 @@ function n430TrailerId(it, cm) {
   return "";
 }
 
-/* ---------- reception parser (pure, real text only) ---------- */
+/* ---------- reception & multi-review parser (pure, real text only) ---------- */
+function n430TrimReview(s, max) {
+  s = String(s || "").replace(/\s+/g, " ").trim();
+  if (s.length <= max) return s;
+  return s.slice(0, max - 3).replace(/\s+\S*$/, "") + "\u2026";
+}
+function n430ReviewMeta(txt) {
+  var author = "", source = "", rating = "";
+  var rm = txt.match(/(\d(?:\.\d)?\s*(?:out of|\/)\s*(?:4|5|10)\s*stars?|(?:four|three|two|five)\s+out\s+of\s+(?:four|five)\s+stars?|grade\s+of\s+["\u201c]?[A-F][+-]?["\u201d]?|\d{1,3}%|\d{1,3}\s*\/\s*100)/i);
+  if (rm) rating = rm[1].replace(/\s+/g, " ").trim();
+  var am = txt.match(/^([A-Z][a-zA-Z.'-]+\s+[A-Z][a-zA-Z.'-]+)\s+(?:of|from|at|in|writing for)\s+((?:The\s+)?[A-Z][A-Za-z0-9&'\s-]{2,34}?)(?:\s+(?:gave|called|praised|wrote|described|named|said|noted|criticized|awarded|rated|found|felt|hailed|commended)|,)/);
+  if (am) { author = am[1].trim(); source = am[2].trim(); }
+  else {
+    var pm = txt.match(/^((?:The\s+)?[A-Z][A-Za-z0-9&'\s-]{2,30}?)'s\s+([A-Z][a-zA-Z.'-]+\s+[A-Z][a-zA-Z.'-]+)\s+(?:gave|called|praised|wrote|described|said|noted|awarded|rated)/);
+    if (pm) { source = pm[1].trim(); author = pm[2].trim(); }
+    else {
+      var sm = txt.match(/^([A-Z][a-zA-Z.'-]+\s+[A-Z][a-zA-Z.'-]+)\s+(?:gave|called|praised|wrote|described|said|noted|awarded|rated|hailed)/);
+      if (sm && !/^(The|This|Some|Many|Most|Other|Later|Early|Upon|After|While|In|On|At|For)\b/.test(sm[1])) author = sm[1].trim();
+    }
+  }
+  return { author: author, source: source, rating: rating };
+}
+function n430ExtractReviews(rawText, out) {
+  var revs = [], seen = {};
+  function add(r) {
+    var tx = n430TrimReview(r.text, 380);
+    if (!tx || tx.length < 35) return;
+    var k = tx.slice(0, 56).toLowerCase();
+    if (seen[k]) return;
+    seen[k] = 1;
+    revs.push({ source: r.source || "", author: r.author || "", rating: r.rating || "", text: tx });
+  }
+  if (out.consensus) {
+    add({ source: "Rotten Tomatoes", author: "Critics\u2019 Consensus", rating: out.rt > 0 ? out.rt + "%" : "", text: "\u201c" + out.consensus + "\u201d" });
+  }
+  var raw = String(rawText || "");
+  var secM = raw.match(/==+\s*(?:Critical response|Critical reception|Reception|Critical response and reception)\s*==+\s*([\s\S]*?)(?=\n==[^=]|$)/i);
+  var sec = secM ? secM[1] : "";
+  if (sec) {
+    var subM = sec.match(/===+\s*(?:Critical response|Critical reception|Reviews)\s*===+\s*([\s\S]*?)(?=\n===|$)/i);
+    var work = subM ? subM[1] + "\n" + sec.replace(subM[0], "") : sec;
+    var paras = work.split(/\n+/).map(function (p) { return p.replace(/\s+/g, " ").trim(); })
+      .filter(function (p) { return p.length >= 55 && !/^=+/.test(p); });
+    paras.forEach(function (p) {
+      if (revs.length >= 12) return;
+      if (/^(?:The film |It )?(?:was released|had its world premiere|grossed|earned|opened at number)/i.test(p) && !/review|critic|Rotten Tomatoes|Metacritic|stars|praised|wrote|called/i.test(p)) return;
+      var chunks = p.split(/(?<=[.!?]["\u201d]?)\s+(?=[A-Z][a-zA-Z.'-]+\s+[A-Z][a-zA-Z.'-]+\s+(?:of|from|at|writing for|gave|called|praised|wrote|described|said|noted|hailed|rated)|(?:The\s+)?[A-Z][A-Za-z0-9&'\s-]{2,26}'s\s+[A-Z][a-zA-Z.'-]+\s+[A-Z])/);
+      if (chunks.length > 1) {
+        chunks.forEach(function (ch) {
+          if (revs.length >= 12 || ch.length < 45) return;
+          if (out.consensus && ch.indexOf(out.consensus.slice(0, 35)) >= 0) return;
+          var meta = n430ReviewMeta(ch);
+          add({ source: meta.source || "Critic Review", author: meta.author, rating: meta.rating, text: ch });
+        });
+      } else {
+        if (out.consensus && p.indexOf(out.consensus.slice(0, 35)) >= 0 && p.length < out.consensus.length + 180) return;
+        var meta2 = n430ReviewMeta(p);
+        add({ source: meta2.source || (/Rotten Tomatoes|Metacritic/i.test(p) ? "Review Aggregator" : "Critical Reception"), author: meta2.author, rating: meta2.rating, text: p });
+      }
+    });
+  }
+  if (!revs.length && out.snippet) {
+    add({ source: "Wikipedia", author: "Critical Reception", rating: "", text: out.snippet });
+  }
+  return revs.slice(0, 12);
+}
 function n430ParseReception(text) {
-  var out = { rt: 0, rtN: 0, mc: 0, consensus: "", snippet: "" };
+  var out = { rt: 0, rtN: 0, mc: 0, consensus: "", snippet: "", reviews: [] };
   var t = String(text || "").replace(/\s+/g, " ");
   if (!t) return out;
   var m = t.match(/Rotten Tomatoes[^.]*?(?:approval rating|rating|score) of (\d{1,3})\s*%/i) || t.match(/(\d{1,3})\s*%[^.]*?(?:approval rating|rating)[^.]*?Rotten Tomatoes/i);
@@ -163,7 +228,6 @@ function n430ParseReception(text) {
   if (c) out.consensus = c[1].trim();
   var k = t.match(/Metacritic[^.]*?(?:score|average) of (\d{1,3})\s*(?:out of 100|\/\s*100)/i) || t.match(/Metacritic[^.]*?(\d{1,3})\s*out of 100/i);
   if (k && +k[1] > 0 && +k[1] <= 100) out.mc = +k[1];
-  /* short reception snippet: first 1-2 sentences of the reception section */
   var sec = t.match(/==\s*(?:Critical response|Critical reception|Reception|Critical response and reception)\s*==\s*(.{40,900})/i);
   var body = sec ? sec[1] : "";
   if (body) {
@@ -171,6 +235,7 @@ function n430ParseReception(text) {
     for (var si = 0; si < parts.length && si < 4; si += 2) sents += (sents ? " " : "") + parts[si] + (parts[si + 1] || "");
     out.snippet = sents.length > 420 ? sents.slice(0, 417).replace(/\s+\S*$/, "") + "\u2026" : sents;
   }
+  out.reviews = n430ExtractReviews(text, out);
   return out;
 }
 function n430PickWiki(results, it) {
@@ -199,7 +264,7 @@ function n430ReceptionCached(it) {
   return null;
 }
 function n430ReceptionPut(it, v) {
-  var k = n430Key(it); v.at = Date.now(); NF430I.rec[k] = v;
+  var k = n430Key(it); v.at = Date.now(); v.v = 2; NF430I.rec[k] = v;
   var all = n430LsGet(N430_REC_STORE, {}) || {}; all[k] = v;
   var ks = Object.keys(all).sort(function (a, b) { return (all[b].at || 0) - (all[a].at || 0); });
   ks.slice(200).forEach(function (x) { delete all[x]; });
@@ -240,7 +305,8 @@ function n430WikiReception(it, cb) {
   }, function () { cb(null); });
 }
 function n430Reception(it, cb) {
-  var c = n430ReceptionCached(it); if (c) { cb(c); return; }
+  var c = n430ReceptionCached(it); if (c && c.v >= 2) { cb(c); return; }
+  if (c) { try { cb(c); } catch (e0) {} }
   var k = n430Key(it);
   if (NF430I.recBusy[k]) { NF430I.recBusy[k].push(cb); return; }
   NF430I.recBusy[k] = [cb];
@@ -248,8 +314,8 @@ function n430Reception(it, cb) {
   n430Omdb(it, function (o) {
     n430WikiReception(it, function (w) {
       if (!o && !w) { done(null); return; }   /* network failure: don't cache, retry next time */
-      var v = { rt: 0, mc: 0, rtN: 0, consensus: "", snippet: "", wiki: "", imdb: 0 };
-      if (w) { v.rt = w.rt; v.mc = w.mc; v.rtN = w.rtN; v.consensus = w.consensus; v.snippet = w.snippet; v.wiki = w.wiki; }
+      var v = { rt: 0, mc: 0, rtN: 0, consensus: "", snippet: "", reviews: [], wiki: "", imdb: 0 };
+      if (w) { v.rt = w.rt; v.mc = w.mc; v.rtN = w.rtN; v.consensus = w.consensus; v.snippet = w.snippet; v.reviews = w.reviews || []; v.wiki = w.wiki; }
       if (o) { if (o.rt) v.rt = o.rt; if (o.mc) v.mc = o.mc; if (o.imdb) v.imdb = o.imdb; v.omdb = 1; }
       n430ReceptionPut(it, v); done(v);
     });
@@ -302,58 +368,272 @@ function n430FillFaces(cast, cb) {
   });
 }
 
-/* ---------- trailer overlay ---------- */
+/* ---------- YouTube account setting + native proxy-backed YouTube trailer player ---------- */
+var N430_YT_DEFAULT = "nicholasgust@gmail.com";
+function n430YtAccount() {
+  try { return localStorage.getItem("nf_yt_account") || N430_YT_DEFAULT; } catch (e) { return N430_YT_DEFAULT; }
+}
+function n430YtEnabled() {
+  try { return localStorage.getItem("nf_yt_enabled") !== "0"; } catch (e) { return true; }
+}
+function n430PxBase() {
+  try {
+    if (typeof pxCfg === "function") {
+      var c = pxCfg();
+      if (c && c.on && c.url) return String(c.url).replace(/\/+$/, "");
+    }
+  } catch (e) {}
+  return "";
+}
+function n430YtSyncProxy(enabled, acct) {
+  var base = n430PxBase(); if (!base) return;
+  try {
+    var x = new XMLHttpRequest();
+    x.open("POST", base + "/yt/account", true);
+    x.setRequestHeader("Content-Type", "application/json");
+    x.onreadystatechange = function () {
+      if (x.readyState === 4 && x.status === 200) {
+        try { NF430I.ytStatus = JSON.parse(x.responseText); } catch (e) {}
+      }
+    };
+    x.send(JSON.stringify({ account: acct, enabled: !!enabled }));
+  } catch (e) {}
+}
+function n430YtSet(enabled, acct) {
+  var a = acct != null ? String(acct).trim() || N430_YT_DEFAULT : n430YtAccount();
+  try {
+    localStorage.setItem("nf_yt_enabled", enabled ? "1" : "0");
+    localStorage.setItem("nf_yt_account", a);
+  } catch (e) {}
+  n430YtSyncProxy(enabled, a);
+}
+function n430YtFetchStatus(cb) {
+  var base = n430PxBase();
+  if (!base) { NF430I.ytStatus = null; if (cb) cb(null); return; }
+  n430Get(base + "/yt/status", 5000).then(function (d) {
+    NF430I.ytStatus = d || null;
+    if (cb) cb(NF430I.ytStatus);
+  }, function () { if (cb) cb(null); });
+}
+function n430YtStatusLabel() {
+  var on = n430YtEnabled(), acct = n430YtAccount();
+  if (!on) return "Off";
+  var st = NF430I.ytStatus;
+  if (st && st.signed_in) return acct + " \u00b7 Signed in";
+  return acct + " \u00b7 On";
+}
+function n430FmtSec(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  var m = Math.floor(sec / 60), s = sec % 60;
+  return m + ":" + (s < 10 ? "0" : "") + s;
+}
+function n430TrailerStopMedia() {
+  var v = NF430I.trVid, a = NF430I.trAud;
+  NF430I.trVid = null; NF430I.trAud = null;
+  clearInterval(NF430I.trTick); NF430I.trTick = null;
+  try { if (v) { v.pause(); v.removeAttribute("src"); v.load(); } } catch (e) {}
+  try { if (a) { a.pause(); a.removeAttribute("src"); a.load(); } } catch (e) {}
+}
+function n430TrailerToggle() {
+  var v = NF430I.trVid, a = NF430I.trAud;
+  if (!v) return;
+  try {
+    if (v.paused) {
+      v.play();
+      if (a) { a.currentTime = v.currentTime; a.play(); }
+    } else {
+      v.pause();
+      if (a) a.pause();
+    }
+    n430TrailerHud();
+  } catch (e) {}
+}
+function n430TrailerSeek(delta) {
+  var v = NF430I.trVid, a = NF430I.trAud;
+  if (!v) return;
+  try {
+    var dur = isFinite(v.duration) && v.duration > 0 ? v.duration : (NF430I.trDur || 0);
+    var t = Math.max(0, (v.currentTime || 0) + delta);
+    if (dur > 0) t = Math.min(dur - 0.5, t);
+    v.currentTime = t;
+    if (a) a.currentTime = t;
+    n430TrailerHud();
+  } catch (e) {}
+}
+function n430TrailerHud() {
+  var el = NF430I.trailer, v = NF430I.trVid;
+  if (!el || !NF430I.trailerOpen) return;
+  var cur = v ? (v.currentTime || 0) : 0;
+  var dur = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : (NF430I.trDur || 0);
+  var pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
+  var fill = el.querySelector(".tr-fill"); if (fill) fill.style.width = pct.toFixed(1) + "%";
+  var tm = el.querySelector(".tr-time"); if (tm) tm.textContent = n430FmtSec(cur) + (dur > 0 ? " / " + n430FmtSec(dur) : "");
+  var st = el.querySelector(".tr-state");
+  if (st && v) st.textContent = v.paused ? "\u2759\u2759 Paused" : "\u25B6 Playing";
+}
 function n430TrailerOpen(id, title) {
   if (!id) return;
+  n430TrailerStopMedia();
   var el = NF430I.trailer;
   if (!el) { el = ce("div", ""); el.id = "nf-trailer"; document.body.appendChild(el); NF430I.trailer = el; }
   el.textContent = "";
   el.className = "";
+  var acct = n430YtEnabled() ? n430YtAccount() : "Guest";
   var top = ce("div", "tr-top");
   top.appendChild(ce("div", "tr-title", "\u25B6  Trailer" + (title ? "  \u00b7  " + title : "")));
-  top.appendChild(ce("div", "tr-hint", "BACK  close"));
+  var meta = ce("div", "tr-meta");
+  meta.appendChild(ce("span", "tr-acct", "YouTube \u00b7 " + acct));
+  meta.appendChild(ce("span", "tr-hint", "OK play/pause  \u00b7  \u25C0\u25B6 seek  \u00b7  BACK close"));
+  top.appendChild(meta);
   el.appendChild(top);
+
   var box = ce("div", "tr-box");
-  var f = document.createElement("iframe");
-  f.className = "tr-frame";
-  f.setAttribute("allow", "autoplay; encrypted-media; fullscreen");
-  f.setAttribute("frameborder", "0");
-  f.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) + "?autoplay=1&rel=0&modestbranding=1&playsinline=1";
-  var loaded = false;
-  f.onload = function () { loaded = true; };
-  box.appendChild(f);
+  var msg = ce("div", "tr-msg", "Loading YouTube trailer\u2026");
+  box.appendChild(msg);
   el.appendChild(box);
-  el.appendChild(ce("div", "tr-foot", "If the trailer does not start, press BACK and try again later."));
-  NF430I.trailerId = id; NF430I.trailerOpen = true;
+
+  var bar = ce("div", "tr-hud");
+  bar.innerHTML = '<div class="tr-state">\u25CC Loading\u2026</div><div class="tr-track"><div class="tr-fill"></div></div><div class="tr-time">0:00</div>';
+  el.appendChild(bar);
+  var foot = ce("div", "tr-foot", "Resolving stream via home proxy\u2026");
+  el.appendChild(foot);
+
+  NF430I.trailerId = id; NF430I.trailerTitle = title || ""; NF430I.trailerOpen = true; NF430I.trDur = 0; NF430I.trFailed = false;
   clearTimeout(NF430I.trailerT);
-  NF430I.trailerT = setTimeout(function () {
-    if (!NF430I.trailerOpen || loaded) return;
-    n430TrailerNative(id);
-  }, 9000);
+
+  var base = n430PxBase();
+  if (!base) {
+    NF430I.trFailed = true;
+    msg.textContent = "Home proxy is turned off. Enable the home proxy in Settings to play YouTube trailers.";
+    foot.textContent = "Press BACK to close.";
+    return;
+  }
+  var reqUrl = base + "/yt/info?v=" + encodeURIComponent(id) + "&acct=" + (n430YtEnabled() ? "1" : "0");
+  n430Get(reqUrl, 15000).then(function (d) {
+    if (!NF430I.trailerOpen || NF430I.trailerId !== id) return;
+    if (!d || !d.ok || !d.video_url) {
+      NF430I.trFailed = true;
+      msg.textContent = "Could not load YouTube trailer" + (d && d.error ? ": " + d.error : ".");
+      foot.textContent = "Press OK to retry  \u00b7  BACK to close";
+      return;
+    }
+    NF430I.trDur = d.duration || 0;
+    box.textContent = "";
+    var v = document.createElement("video");
+    v.className = "tr-vid";
+    v.setAttribute("playsinline", "");
+    v.autoplay = true;
+    v.src = base + d.video_url;
+    box.appendChild(v);
+    NF430I.trVid = v;
+
+    var a = null;
+    if (d.mode === "split" && d.audio_url) {
+      a = document.createElement("audio");
+      a.className = "tr-aud";
+      a.src = base + d.audio_url;
+      box.appendChild(a);
+      NF430I.trAud = a;
+      v.addEventListener("play", function () { try { a.currentTime = v.currentTime; a.play(); } catch (e) {} });
+      v.addEventListener("pause", function () { try { a.pause(); } catch (e) {} });
+      v.addEventListener("waiting", function () { try { a.pause(); } catch (e) {} });
+      v.addEventListener("playing", function () { try { if (Math.abs((a.currentTime || 0) - (v.currentTime || 0)) > 0.25) a.currentTime = v.currentTime; a.play(); } catch (e) {} });
+      v.addEventListener("seeked", function () { try { a.currentTime = v.currentTime; if (!v.paused) a.play(); } catch (e) {} });
+      v.addEventListener("ended", function () { try { a.pause(); } catch (e) {} });
+    }
+    v.addEventListener("error", function () {
+      if (!NF430I.trailerOpen) return;
+      NF430I.trFailed = true;
+      foot.textContent = "Playback error. Press OK to retry  \u00b7  BACK to close.";
+    });
+    v.addEventListener("playing", function () {
+      var q = d.quality ? d.quality + " \u00b7 " : "";
+      var authTxt = d.signed_in ? "Signed in (" + (d.account || acct) + ")" : (d.account ? d.account : "YouTube");
+      foot.textContent = q + authTxt + "  \u00b7  OK Play/Pause  \u00b7  \u25C0\u25B6 Seek 10s  \u00b7  BACK Close";
+      n430TrailerHud();
+    });
+    try { v.play(); } catch (e) {}
+    NF430I.trTick = setInterval(function () {
+      if (!NF430I.trailerOpen || !NF430I.trVid) return;
+      if (NF430I.trAud && !NF430I.trVid.paused && Math.abs((NF430I.trAud.currentTime || 0) - (NF430I.trVid.currentTime || 0)) > 0.35) {
+        try { NF430I.trAud.currentTime = NF430I.trVid.currentTime; } catch (e) {}
+      }
+      n430TrailerHud();
+    }, 400);
+  }, function (err) {
+    if (!NF430I.trailerOpen || NF430I.trailerId !== id) return;
+    NF430I.trFailed = true;
+    msg.textContent = "Could not reach home proxy YouTube player (" + (err && err.message ? err.message : "network error") + ").";
+    foot.textContent = "Press OK to retry  \u00b7  BACK to close";
+  });
 }
 function n430TrailerNative(id) {
   try {
     if (typeof tizen !== "undefined" && tizen.application && tizen.ApplicationControl) {
       var ac = new tizen.ApplicationControl("http://tizen.org/appcontrol/operation/view", "https://www.youtube.com/watch?v=" + id);
-      tizen.application.launchAppControl(ac, "org.tizen.youtube", function () {}, function () {});
+      tizen.application.launchAppControl(ac, "111299001912", function () {}, function () {});
     }
   } catch (e) {}
 }
 function n430TrailerClose() {
   NF430I.trailerOpen = false; clearTimeout(NF430I.trailerT);
+  n430TrailerStopMedia();
   if (NF430I.trailer) { NF430I.trailer.className = "off"; NF430I.trailer.textContent = ""; }
   try { if (typeof MI === "object" && MI.open) n4MoreFocus(); else if (D.open) lnFocus(D.ln); } catch (e) {}
 }
+function n430TrailerKey(k, code) {
+  if (k === "back" || code === 10009 || code === 27) { n430TrailerClose(); return; }
+  if (k === "enter" || k === "playpause" || k === "play" || k === "pause" || code === 13 || code === 179 || code === 415 || code === 19 || code === 10252) {
+    if (NF430I.trFailed && NF430I.trailerId) { n430TrailerOpen(NF430I.trailerId, NF430I.trailerTitle); return; }
+    n430TrailerToggle(); return;
+  }
+  if (k === "left" || k === "rw" || code === 37 || code === 412) { n430TrailerSeek(-10); return; }
+  if (k === "right" || k === "ff" || code === 39 || code === 417) { n430TrailerSeek(10); return; }
+}
 if (typeof detailsKey === "function") {
   var _detailsKey430i = detailsKey;
-  detailsKey = function (k) { if (NF430I.trailerOpen) { if (k === "back" || k === "enter") n430TrailerClose(); return; } return _detailsKey430i.apply(this, arguments); };
+  detailsKey = function (k) { if (NF430I.trailerOpen) { n430TrailerKey(k, 0); return; } return _detailsKey430i.apply(this, arguments); };
 }
 window.addEventListener("keydown", function (e) {
   if (!NF430I.trailerOpen) return;
   e.preventDefault(); e.stopImmediatePropagation();
   var k = typeof keyName === "function" ? keyName(e) : "";
-  if (k === "back" || e.keyCode === 10009 || e.keyCode === 27 || k === "enter") n430TrailerClose();
+  n430TrailerKey(k, e.keyCode || e.which || 0);
 }, true);
+
+/* ---------- Settings › App & intro: YouTube Account setting ---------- */
+if (typeof stApp === "function") {
+  var _stApp430yt = stApp;
+  stApp = function (inner, ln) {
+    var r = _stApp430yt.apply(this, arguments);
+    try {
+      inner.appendChild(ce("div", "s-sec", "YouTube trailers"));
+      stRow(inner, ln, {
+        key: "yt:acct",
+        ic: "\u25B6\uFE0F",
+        t: "YouTube account",
+        d: "Use your YouTube account (" + n430YtAccount() + ") through the home proxy for in-app trailers. OK toggles On/Off.",
+        val: function () { return n430YtStatusLabel(); },
+        act: function (row, paint) {
+          var next = !n430YtEnabled();
+          n430YtSet(next, n430YtAccount());
+          paint();
+          if (typeof toast === "function") toast("YouTube account: " + (next ? n430YtAccount() + " (On)" : "Off"));
+        }
+      });
+      stRow(inner, ln, {
+        key: "yt:test",
+        ic: "\uD83C\uDFAC",
+        t: "Test YouTube trailer player",
+        d: "Play a quick sample trailer through the native YouTube player.",
+        go: 1,
+        act: function () { n430TrailerOpen("YoHD9XEInc0", "Inception (Test)"); }
+      });
+      n430YtFetchStatus(function () {});
+    } catch (e) {}
+    return r;
+  };
+}
 
 /* ---------- Details page: IMDb badge refresh + Trailer button ---------- */
 function n430DetailsTrailerBtn(it) {
@@ -421,6 +701,38 @@ if (typeof setHeroMeta === "function") {
 /* ---------- More Info redesign ---------- */
 function n430Esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 function n430Ini(n) { return typeof n4Ini === "function" ? n4Ini(n) : String(n || "").slice(0, 2).toUpperCase(); }
+function n430ReviewsList(rec) {
+  if (!rec) return [];
+  if (rec.reviews && rec.reviews.length) return rec.reviews;
+  var out = [];
+  if (rec.consensus) out.push({ source: "Rotten Tomatoes", author: "Critics\u2019 Consensus", rating: rec.rt > 0 ? rec.rt + "%" : "", text: "\u201c" + rec.consensus + "\u201d" });
+  if (rec.snippet && !(rec.consensus && rec.snippet.indexOf(rec.consensus.slice(0, 40)) >= 0)) out.push({ source: "Wikipedia", author: "Critical Reception", rating: "", text: rec.snippet });
+  return out;
+}
+function n430ReviewCardHtml(revs, idx, rec) {
+  var r = revs[idx] || revs[0];
+  var nav = revs.length > 1 ? '<span class="n430-rev-nav">\u25C0  ' + (idx + 1) + ' / ' + revs.length + '  \u25B6</span>' : '';
+  var who = [r.author, r.source].filter(function (x) { return x; }).join(" \u00b7 ");
+  var dots = "";
+  if (revs.length > 1) {
+    dots = '<div class="n430-rev-dots">';
+    for (var di = 0; di < revs.length; di++) dots += '<i' + (di === idx ? ' class="on"' : '') + '></i>';
+    dots += '</div>';
+  }
+  var srcLine = "Source: " + (rec && rec.omdb && !rec.wiki ? "OMDb" : "Wikipedia" + (rec && rec.wiki ? " \u00b7 " + n430Esc(rec.wiki) : ""));
+  return '<div class="n430-rec-top"><div class="n430-rec-h">Reviews &amp; Reception</div>' + nav + '</div>' +
+    (who || r.rating ? '<div class="n430-rev-by">' + (who ? '<span>' + n430Esc(who) + '</span>' : '') + (r.rating ? '<b>' + n430Esc(r.rating) + '</b>' : '') + '</div>' : '') +
+    '<div class="n430-rev-body">' + n430Esc(r.text) + '</div>' +
+    dots +
+    '<div class="n430-rec-foot"><span class="n430-rec-src">' + srcLine + '</span>' + (revs.length > 1 ? '<span class="n430-rev-hint">\u25C0\u25B6 browse reviews</span>' : '') + '</div>';
+}
+function n430UpdateReviewCard() {
+  var el = MI && MI.el; if (!el) return;
+  var box = el.querySelector(".n430-rec"), revs = MI._n430revs || [];
+  if (!box || !revs.length) return;
+  var rec = n430ReceptionCached(MI.it) || {};
+  box.innerHTML = n430ReviewCardHtml(revs, MI.revIdx || 0, rec);
+}
 function n430MoreHtml(it) {
   var m = n4MoreModel(it, MI.show, MI.cm);
   var cm = MI.cm || n430CineCached(it) || {};
@@ -463,11 +775,12 @@ function n430MoreHtml(it) {
   h += '<div class="mi-sec n430-sec">Synopsis</div><div class="mi-plot n430-plot">' + n430Esc(m.plot) + "</div>";
   h += "</div><div class=\"n430-side\">";
   if (m.people && m.people.length) h += '<div class="mi-ppl n430-ppl">' + m.people.map(function (p) { return '<div class="mi-p"><span>' + n430Esc(p[0]) + "</span>" + n430Esc(p[1]) + "</div>"; }).join("") + "</div>";
-  if (rec.consensus || rec.snippet) {
-    h += '<div class="n430-rec"><div class="n430-rec-h">Reviews &amp; Reception</div>';
-    if (rec.consensus) h += '<div class="n430-cons">\u201c' + n430Esc(rec.consensus) + '\u201d<div class="n430-cons-s">Rotten Tomatoes critics\u2019 consensus</div></div>';
-    if (rec.snippet && !(rec.consensus && rec.snippet.indexOf(rec.consensus.slice(0, 40)) >= 0)) h += '<div class="n430-snip">' + n430Esc(rec.snippet) + "</div>";
-    h += '<div class="n430-rec-src">Source: ' + (rec.omdb && !rec.wiki ? "OMDb" : "Wikipedia" + (rec.wiki ? " \u00b7 " + n430Esc(rec.wiki) : "")) + "</div></div>";
+  var revs = n430ReviewsList(rec);
+  MI._n430revs = revs;
+  if (revs.length) {
+    var ri = Math.max(0, Math.min(revs.length - 1, MI.revIdx || 0));
+    MI.revIdx = ri;
+    h += '<div class="n430-rec" data-revs="' + revs.length + '">' + n430ReviewCardHtml(revs, ri, rec) + '</div>';
   }
   h += "</div></div>";
 
@@ -486,13 +799,19 @@ function n430MoreHtml(it) {
 if (typeof n4MoreRender === "function") {
   n4MoreRender = function () {
     var it = MI.it, el = MI.el; if (!el || !it) return;
-    var keepCast = MI.stops && MI.stops[MI.si] && MI.stops[MI.si].cast;
+    var prev = MI.stops && MI.stops[MI.si];
+    var keepCast = !!(prev && prev.cast), keepRevs = !!(prev && prev.reviews);
     el.innerHTML = n430MoreHtml(it);
     el.classList.add("n430-more");
     MI.stops = [{ items: [].slice.call(el.querySelectorAll(".mi-b")), y: 0 }];
+    var rv = el.querySelector(".n430-rec"); if (rv) MI.stops.push({ items: [rv], reviews: 1 });
     var cs = [].slice.call(el.querySelectorAll(".mi-c")); if (cs.length) MI.stops.push({ items: cs, cast: 1 });
+    if (keepRevs) {
+      for (var ri2 = 0; ri2 < MI.stops.length; ri2++) if (MI.stops[ri2].reviews) { MI.si = ri2; MI.ci = 0; break; }
+    } else if (keepCast) {
+      for (var ci2 = 0; ci2 < MI.stops.length; ci2++) if (MI.stops[ci2].cast) { MI.si = ci2; break; }
+    }
     if (MI.si >= MI.stops.length) MI.si = 0;
-    if (keepCast && MI.stops.length > 1) MI.si = 1;
     n4MoreFocus();
   };
   var _n4MoreFocus430 = n4MoreFocus;
@@ -508,13 +827,22 @@ if (typeof n4MoreRender === "function") {
   var _n4MoreKey430 = n4MoreKey;
   n4MoreKey = function (k) {
     var st = MI.stops[MI.si];
-    if (k === "enter" && st && !st.cast && st.items[MI.ci] && st.items[MI.ci].getAttribute("data-a") === "trailer") {
+    if (st && st.reviews && (k === "left" || k === "right")) {
+      var revs = MI._n430revs || [];
+      if (revs.length > 1) {
+        MI.revIdx = ((MI.revIdx || 0) + (k === "right" ? 1 : -1) + revs.length) % revs.length;
+        n430UpdateReviewCard();
+      }
+      return;
+    }
+    if (k === "enter" && st && !st.cast && !st.reviews && st.items[MI.ci] && st.items[MI.ci].getAttribute("data-a") === "trailer") {
       n430TrailerOpen(st.items[MI.ci].getAttribute("data-tid"), n430Title(MI.it)); return;
     }
     return _n4MoreKey430.apply(this, arguments);
   };
   var _n4MoreOpen430 = n4MoreOpen;
   n4MoreOpen = function (it) {
+    MI.revIdx = 0;
     var r = _n4MoreOpen430.apply(this, arguments);
     try {
       MI._n430busy = true;

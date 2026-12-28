@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
-VERSION = "4.23.0"
+VERSION = "4.24.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -1358,7 +1358,7 @@ async def serve_vod(path, headers, w, r=None):
         n = last - off + 1
         if m: hdr = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n" % (off, last, V.size)
         else: hdr = "HTTP/1.1 200 OK\r\n"
-        w.write((hdr + "Content-Type: %s\r\nContent-Length: %d\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n" % (V.ctype, n)).encode())
+        w.write((hdr + "Content-Type: %s\r\nContent-Length: %d\r\nAccept-Ranges: bytes\r\nX-NF-Source: %s\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: X-NF-Source\r\nConnection: close\r\n\r\n" % (V.ctype, n, V.source)).encode())
         pos = off; quiet = now(); wait0 = None; nodetour = 0.0
         while pos <= last and not V.closed:
             d = V.get(pos, min(BLK, last + 1 - pos)) if (V.ws <= pos < V.we or V.sp_has(pos)) else b""
@@ -2528,6 +2528,263 @@ def prefetch_status():
         "queued": PREFETCH["queued"],
     }
 
+
+# ---------------------------------------------------------------- 4.24.0 YouTube trailer player & account (stdlib only)
+YT_AUTH_FILE = env("NF_YT_AUTH_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".yt_auth.json"))
+YT_COOKIE_FILE = env("NF_YT_COOKIES", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".yt_cookies.txt"))
+YT = {
+    "account": env("NF_YT_ACCOUNT", "nicholasgust@gmail.com"),
+    "enabled": env("NF_YT_ENABLED", "1") != "0",
+    "cookies": "",
+    "oauth_token": "",
+    "method": "none",
+    "hits": 0,
+    "errors": 0,
+}
+YT_CACHE = {}   # (vid, use_acct) -> {expires, data}
+YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+
+def yt_parse_netscape_cookies(text):
+    pairs = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"): continue
+        parts = line.split("\t")
+        if len(parts) >= 7:
+            dom = parts[0].lower()
+            if "youtube.com" in dom or "google.com" in dom:
+                pairs.append("%s=%s" % (parts[5], parts[6]))
+    return "; ".join(pairs) if pairs else (text.strip() if "=" in (text or "") and "\n" not in (text or "").strip() else "")
+
+def yt_auth_load():
+    try:
+        if os.path.exists(YT_AUTH_FILE):
+            with open(YT_AUTH_FILE, encoding="utf-8") as f: d = json.load(f)
+            if isinstance(d, dict):
+                if d.get("account"): YT["account"] = str(d["account"]).strip()[:120]
+                if "enabled" in d: YT["enabled"] = bool(d["enabled"])
+                if d.get("cookies"): YT["cookies"] = yt_parse_netscape_cookies(str(d["cookies"]))
+                if d.get("oauth_token"): YT["oauth_token"] = str(d["oauth_token"]).strip()
+    except Exception: pass
+    try:
+        if not YT["cookies"] and os.path.exists(YT_COOKIE_FILE):
+            with open(YT_COOKIE_FILE, encoding="utf-8", errors="ignore") as f:
+                c = yt_parse_netscape_cookies(f.read())
+                if c: YT["cookies"] = c
+    except Exception: pass
+    YT["method"] = "oauth" if YT["oauth_token"] else ("cookies" if YT["cookies"] else "none")
+
+def yt_auth_save():
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(YT_AUTH_FILE)), exist_ok=True)
+        tmp = YT_AUTH_FILE + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({
+                "account": YT["account"],
+                "enabled": bool(YT["enabled"]),
+                "cookies": YT["cookies"],
+                "oauth_token": YT["oauth_token"],
+            }, f)
+        os.replace(tmp, YT_AUTH_FILE)
+        os.chmod(YT_AUTH_FILE, 0o600)
+    except Exception as e:
+        log("yt auth save err:", e)
+
+def yt_status():
+    return {
+        "account": YT["account"],
+        "enabled": bool(YT["enabled"]),
+        "signed_in": bool(YT["cookies"] or YT["oauth_token"]),
+        "method": YT["method"],
+        "hits": YT["hits"],
+        "errors": YT["errors"],
+        "cache_count": len(YT_CACHE),
+    }
+
+def yt_sapisidhash(cookie_str, origin="https://www.youtube.com"):
+    m = re.search(r"(?:^|;\s*)(?:__Secure-3PAPISID|SAPISID)=([^;\s]+)", cookie_str or "")
+    if not m: return ""
+    ts = str(int(time.time()))
+    sig = hashlib.sha1(("%s %s %s" % (ts, m.group(1), origin)).encode("utf-8")).hexdigest()
+    return "SAPISIDHASH %s_%s" % (ts, sig)
+
+YT_CLIENTS = [
+    ("IOS", "20.10.4", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+     {"deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"}),
+    ("ANDROID", "20.10.38", "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+     {"androidSdkVersion": 34}),
+    ("TVHTML5", "7.20250301.00.00", "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36", {}),
+]
+
+def yt_pick_streams(sd):
+    fmts = [f for f in (sd.get("formats") or []) if f.get("url") and "video/mp4" in str(f.get("mimeType", ""))]
+    if fmts:
+        fmts.sort(key=lambda f: (1 if f.get("itag") == 22 else 0, int(f.get("height") or 0), int(f.get("bitrate") or 0)), reverse=True)
+        best = fmts[0]
+        return {"mode": "muxed", "video": best["url"], "audio": "", "vtype": "video/mp4", "atype": "", "quality": best.get("qualityLabel") or ("%sp" % (best.get("height") or ""))}
+    afmts = sd.get("adaptiveFormats") or []
+    vids = [f for f in afmts if f.get("url") and str(f.get("mimeType", "")).startswith("video/mp4") and "avc1" in str(f.get("mimeType", ""))]
+    if not vids:
+        vids = [f for f in afmts if f.get("url") and str(f.get("mimeType", "")).startswith("video/mp4")]
+    auds = [f for f in afmts if f.get("url") and str(f.get("mimeType", "")).startswith("audio/mp4")]
+    if vids and auds:
+        def vscore(f):
+            h = int(f.get("height") or 0)
+            pref = 3 if h == 720 else (2 if h == 1080 else (1 if 360 <= h <= 720 else 0))
+            return (pref, h if h <= 1080 else 0, int(f.get("bitrate") or 0))
+        vids.sort(key=vscore, reverse=True)
+        auds.sort(key=lambda f: int(f.get("bitrate") or 0), reverse=True)
+        bv, ba = vids[0], auds[0]
+        return {"mode": "split", "video": bv["url"], "audio": ba["url"], "vtype": "video/mp4", "atype": "audio/mp4", "quality": bv.get("qualityLabel") or ("%sp" % (bv.get("height") or ""))}
+    if sd.get("hlsManifestUrl"):
+        return {"mode": "hls", "video": sd["hlsManifestUrl"], "audio": "", "vtype": "application/vnd.apple.mpegurl", "atype": "", "quality": "HLS"}
+    return None
+
+def yt_resolve_sync(vid, use_account=True):
+    if not YT_ID_RE.match(vid or ""):
+        return {"ok": False, "error": "invalid video id"}
+    signed = bool(use_account and YT["enabled"] and (YT["cookies"] or YT["oauth_token"]))
+    ckey = (vid, signed)
+    c = YT_CACHE.get(ckey)
+    if c and c["expires"] > now():
+        return c["data"]
+    last_err = "no playable YouTube stream found"
+    for cname, cver, ua, extra in YT_CLIENTS:
+        payload = {
+            "videoId": vid,
+            "context": {"client": {"clientName": cname, "clientVersion": cver, "hl": "en", "gl": "US", **extra}},
+            "contentCheckOk": True, "racyCheckOk": True,
+        }
+        hdrs = {"Content-Type": "application/json", "User-Agent": ua}
+        if signed:
+            if YT["oauth_token"]:
+                hdrs["Authorization"] = "Bearer " + YT["oauth_token"]
+            elif YT["cookies"]:
+                hdrs["Cookie"] = YT["cookies"]
+                hdrs["Origin"] = "https://www.youtube.com"
+                sh = yt_sapisidhash(YT["cookies"])
+                if sh: hdrs["Authorization"] = sh
+        try:
+            req = urllib.request.Request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", data=json.dumps(payload).encode("utf-8"), headers=hdrs)
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                d = json.loads(resp.read().decode("utf-8", "replace"))
+            ps = d.get("playabilityStatus") or {}
+            if ps.get("status") != "OK":
+                last_err = ps.get("reason") or ps.get("status") or last_err
+                continue
+            pick = yt_pick_streams(d.get("streamingData") or {})
+            if not pick:
+                last_err = "no compatible MP4/HLS formats"
+                continue
+            vd = d.get("videoDetails") or {}
+            res = {
+                "ok": True, "id": vid, "title": vd.get("title") or "", "duration": int(vd.get("lengthSeconds") or 0),
+                "mode": pick["mode"], "quality": pick["quality"], "ua": ua,
+                "_video": pick["video"], "_audio": pick["audio"], "vtype": pick["vtype"], "atype": pick["atype"],
+                "account": YT["account"] if YT["enabled"] else "", "signed_in": signed, "auth_method": YT["method"] if signed else "none",
+                "client": cname,
+            }
+            YT["hits"] += 1
+            YT_CACHE[ckey] = {"expires": now() + 900, "data": res}
+            if len(YT_CACHE) > 40:
+                oldest = sorted(YT_CACHE.items(), key=lambda kv: kv[1]["expires"])[:10]
+                for k0, _ in oldest: YT_CACHE.pop(k0, None)
+            return res
+        except Exception as e:
+            last_err = str(e)[:120]
+    YT["errors"] += 1
+    return {"ok": False, "id": vid, "error": last_err, "account": YT["account"] if YT["enabled"] else "", "signed_in": signed}
+
+def yt_public_info(res):
+    if not res.get("ok"): return res
+    vid = urllib.parse.quote(res["id"])
+    out = {k: v for k, v in res.items() if not k.startswith("_") and k != "ua"}
+    if res["mode"] == "muxed":
+        out["video_url"] = "/yt/stream?v=%s&kind=muxed" % vid
+        out["audio_url"] = ""
+    elif res["mode"] == "split":
+        out["video_url"] = "/yt/stream?v=%s&kind=video" % vid
+        out["audio_url"] = "/yt/stream?v=%s&kind=audio" % vid
+    else:
+        out["video_url"] = "/yt/stream?v=%s&kind=hls" % vid
+        out["audio_url"] = ""
+    return out
+
+async def serve_yt(meth, path, target, headers, r, w):
+    if meth == "OPTIONS":
+        w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
+    if path == "/yt/status":
+        return reply(w, 200, {"ok": True, **yt_status()})
+    if path == "/yt/account":
+        if meth not in ("POST", "PUT"):
+            return reply(w, 200, {"ok": True, **yt_status()})
+        n = min(int(headers.get("content-length", "0") or 0), 65536)
+        raw = (await asyncio.wait_for(r.readexactly(n), 8)).decode("utf-8", "replace") if n > 0 else "{}"
+        try: d = json.loads(raw)
+        except Exception: return reply(w, 400, {"ok": False, "error": "bad json"})
+        if isinstance(d, dict):
+            if "account" in d: YT["account"] = str(d["account"] or "").strip()[:120]
+            if "enabled" in d: YT["enabled"] = bool(d["enabled"])
+            if "cookies" in d: YT["cookies"] = yt_parse_netscape_cookies(str(d["cookies"] or ""))
+            if "oauth_token" in d: YT["oauth_token"] = str(d["oauth_token"] or "").strip()
+            YT["method"] = "oauth" if YT["oauth_token"] else ("cookies" if YT["cookies"] else "none")
+            yt_auth_save()
+            YT_CACHE.clear()
+        return reply(w, 200, {"ok": True, **yt_status()})
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(target).query)
+    vid = (q.get("v") or [""])[0].strip()
+    use_acct = (q.get("acct") or ["1"])[0] != "0"
+    loop = asyncio.get_running_loop()
+    if path == "/yt/info":
+        res = await loop.run_in_executor(None, yt_resolve_sync, vid, use_acct)
+        return reply(w, 200 if res.get("ok") else 502, yt_public_info(res))
+    if path == "/yt/stream":
+        kind = (q.get("kind") or ["muxed"])[0]
+        res = await loop.run_in_executor(None, yt_resolve_sync, vid, use_acct)
+        if not res.get("ok"):
+            return reply(w, 502, {"ok": False, "error": res.get("error") or "resolve failed"})
+        url = res["_audio"] if kind == "audio" else res["_video"]
+        if not url:
+            return reply(w, 404, {"ok": False, "error": "stream kind unavailable"})
+        req_hdrs = {"User-Agent": res.get("ua") or "Mozilla/5.0"}
+        if headers.get("range"): req_hdrs["Range"] = headers["range"]
+        def _open():
+            req = urllib.request.Request(url, headers=req_hdrs, method="HEAD" if meth == "HEAD" else "GET")
+            return urllib.request.urlopen(req, timeout=15)
+        try:
+            resp = await loop.run_in_executor(None, _open)
+        except urllib.error.HTTPError as e:
+            w.write(("HTTP/1.1 %d %s\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % (e.code, e.reason)).encode()); return
+        except Exception:
+            w.write(b"HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
+        try:
+            st = getattr(resp, "status", 200)
+            ctype = resp.headers.get("Content-Type") or (res["atype"] if kind == "audio" else res["vtype"])
+            clen = resp.headers.get("Content-Length")
+            crng = resp.headers.get("Content-Range")
+            out_h = ["HTTP/1.1 %d %s" % (st, "Partial Content" if st == 206 else "OK"),
+                     "Content-Type: %s" % ctype, "Accept-Ranges: bytes", "Access-Control-Allow-Origin: *", "Connection: close"]
+            if clen: out_h.append("Content-Length: %s" % clen)
+            if crng: out_h.append("Content-Range: %s" % crng)
+            w.write(("\r\n".join(out_h) + "\r\n\r\n").encode("latin-1"))
+            await w.drain()
+            if meth != "HEAD":
+                while True:
+                    chunk = await loop.run_in_executor(None, resp.read, 65536)
+                    if not chunk: break
+                    w.write(chunk)
+                    await w.drain()
+        except (ConnectionError, asyncio.CancelledError, OSError):
+            pass
+        finally:
+            try: resp.close()
+            except Exception: pass
+        return
+    return reply(w, 404, {"ok": False, "error": "not found"})
+
+yt_auth_load()
+
 # ---------------------------------------------------------------- HTTP front
 async def handle(r, w):
     tune(w)
@@ -2574,6 +2831,8 @@ async def handle(r, w):
             await serve_dl(meth, path, headers, r, w); return
         if path.startswith("/backup/") or path == "/backup":
             await serve_backup(meth, target, headers, r, w); return
+        if path.startswith("/yt/"):
+            await serve_yt(meth, path, target, headers, r, w); return
         if meth == "OPTIONS":
             w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
         if meth not in ("GET", "HEAD") or not CFG["upstream"] or not re.match(r"^/(live|movie|series)/[^/]+/[^/]+/[\w.-]+$", path):
@@ -2628,12 +2887,13 @@ def status():
                     "send_mbps": round(V.send_rate * 8 / 1e6, 2), "intake_mbps": round(V.intake_rate * 8 / 1e6, 2), "cushion_s": round(ahead / V.cons_rate, 1) if V.cons_rate > 20000 else None,
                     "play_mbps": round(V.cons_rate * 8 / 1e6, 2), "reconnects": V.reconnects, "restarts": V.restarts, "window_mb": round((V.we - V.ws) / 1048576, 1),
                     "detours": V.detours, "probe_hits": V.pin_hits, "pins_mb": round(sum(len(d) for _, d in V.pins) / 1048576, 1), "host": V.host % (1 + len(CFG["alts"])),
-                    "source": V.source, "caching_on_pause": V.caching_on_pause()}
+                    "source": V.source, "pinned": bool(V.sp and getattr(V.sp, "pinned", False)), "caching_on_pause": V.caching_on_pause()}
         s["vod"].update(vod_state(V, ahead))
     s["spool"] = {"on": SPOOL["on"], "ok": SPOOL["ok"], "used_mb": SPOOL["used_mb"], "cap_mb": SPOOL["cap_mb"], "per_title_mb": SPOOL["mb"], "titles": SPOOL["titles"], "errors": SPOOL["errors"], "err": SPOOL["err"][:120], "evicted": SPOOL["evicted"]}
     s["dl"] = dl_summary()
     s["dl"]["auth_saved"] = bool(dl_acct())
     s["debrid"] = rd_status()
+    s["youtube"] = yt_status()
     s["prefetch"] = prefetch_status()
     s["hosts"] = {"active": host_active_name(), "total": len(host_list()), "bad": sum(1 for t in HOST_STATE["bad_until"].values() if t > now())}
     s["missing"] = [k for k, v in MISSING.items() if time.time() - v < 3600][-10:]

@@ -59,6 +59,13 @@
     A.ok = true; var p = A.pend; A.pend = []; p.forEach(function (f) { try { f(); } catch (e3) {} });
   }
   A.img.onload = buildAssets; A.glow.onload = buildAssets;
+  if (A.img.complete && A.img.naturalWidth) buildAssets();
+  window.nfiAssetsReady = function (cb) {
+    if (A.ok) { cb(); return; }
+    var done = false, go = function () { if (done) return; done = true; cb(); };
+    A.pend.push(go);
+    setTimeout(go, 600);
+  };
   function onLogo(R) {
     if (!A.mask) return [LX + R() * LW, LY + R() * LH];
     for (var i = 0; i < 80; i++) { var x = Math.floor(R() * A.MW), y = Math.floor(R() * A.MH); if (A.mask[(y * A.MW + x) * 4 + 3] > 140) return [LX + (x + R()) * LW / A.MW, LY + (y + R()) * LH / A.MH]; }

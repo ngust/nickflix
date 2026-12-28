@@ -278,17 +278,13 @@ test("D-pad navigation across Left Rail (g) <-> Filter Bar (f) <-> Event List (c
   assert.strictEqual(sb.LG.col, "f");
   assert.strictEqual(sb.NF430.tab, "major");
 
-  // f -> RIGHT cycles tabs to live -> upcoming -> sports -> specials -> all
+  // f -> RIGHT cycles tabs to live -> upcoming -> sports -> specials
   sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "live");
   sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "upcoming");
   sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "sports");
   sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "specials");
-  sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "all");
-
-  // f on 'all' -> ENTER jumps to All Channels category in Live TV guide
-  sb.lgKey("enter");
-  assert.strictEqual(sb.LG.gid, "all");
-  assert(getJumped() >= 0);
+  sb.lgKey("right"); assert.strictEqual(sb.NF430.tab, "specials", "Right stops on the last tab");
+  assert.strictEqual(sb.NF430_TABS.map(t => t.short).join(" | "), "Top Events | Live Now | Upcoming | Sports | Specials");
 
   // Switch back to up420, test f -> LEFT from tab 0 returns to g, f -> UP returns to top nav
   sb.LG.gid = "up420"; sb.LG.col = "f"; sb.nf430SelectTab(0);
@@ -399,9 +395,9 @@ test("Feed events merge with built-in calendar / ESPN without duplicates and lan
   assert(sp.some((e) => /World Juniors/.test(e.title)), "World Juniors in Specials & Culture");
   const major = sb.nf430RowsForTab("major", all, DEC27_2026).filter((r) => r.ev4).map((r) => r.ev4);
   assert(major.some((e) => /Super Bowl LXI/.test(e.title)), "Super Bowl in Major");
-  assert.strictEqual(sb.NF430_TABS.find((t) => t.id === "specials").short, "Specials & Culture");
+  assert.strictEqual(sb.NF430_TABS.find((t) => t.id === "specials").short, "Specials");
   const rrPill = all.find((e) => /Royal Rumble/.test(e.title));
-  assert.strictEqual(sb.nf430TimePill(rrPill, DEC27_2026).sub, "4:00 PM", "Royal Rumble 6 PM ET = 4 PM PT");
+  assert.strictEqual(sb.nf430TimePill(rrPill, DEC27_2026).top, "4:00 PM", "Royal Rumble 6 PM ET = 4 PM PT");
   const tba = all.find((e) => /BAFTA Film Awards/.test(e.title));
   assert.strictEqual(sb.nf430TimePill(tba, DEC27_2026).sub, "Time TBA");
 });

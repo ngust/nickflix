@@ -35,3 +35,8 @@ subs-cache/
 opensubtitles.*
 proxy/spool/
 deadch.json
+proxy/.dl_auth.json
+proxy/.yt_auth.json
+proxy/.yt_cookies.txt
+.yt_auth.json
+.yt_cookies.txt
