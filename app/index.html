@@ -21,6 +21,8 @@
 <link rel="stylesheet" href="css/nf430_gauge.css">
 <link rel="stylesheet" href="css/nf433.css">
 <link rel="stylesheet" href="css/nf434_live.css">
+<script>/* 4.35.1: the live pause screen gets the remote keys before every other listener. Inactive when it is not showing. */
+window.addEventListener("keydown", function (e) { if (typeof nf434Key === "function") nf434Key(e); }, true);</script>
 <script src="$WEBAPIS/webapis/webapis.js"></script>
 </head>
 <body>

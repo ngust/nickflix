@@ -126,17 +126,27 @@ function nf434Activate() {
   else if (a === "build") nf434Build();
   else nf434Resume(true);
 }
-window.addEventListener("keydown", function (e) {
-  if (!NF434.paused || !P.open || typeof keyName !== "function") return;
-  var k = keyName(e);
+/* Registered by the first capture listener in index.html (before any other app script), because livetv417.js and other
+   earlier capture listeners consume live keys and would otherwise stop them before a listener registered here could run. */
+function nf434Key(e) {
+  if (!NF434.paused || !P.open || !NF434.el || NF434.el.className === "off") return;
+  var c = e.keyCode || e.which, name = e.key || "";
+  var codes = { 37: "left", 38: "up", 39: "right", 40: "down", 13: "enter", 10009: "back", 27: "back", 8: "back",
+                415: "play", 19: "pause", 10252: "playpause", 413: "stop", 417: "ff", 412: "rw", 10073: "chlist", 457: "info" };
+  var names = { ArrowLeft: "left", Left: "left", ArrowRight: "right", Right: "right", ArrowUp: "up", Up: "up", ArrowDown: "down", Down: "down",
+                Enter: "enter", Accept: "enter", Escape: "back", GoBack: "back", Back: "back", XF86Back: "back", BrowserBack: "back",
+                MediaPlay: "play", MediaPause: "pause", MediaPlayPause: "playpause", MediaStop: "stop" };
+  var k = codes[c] || names[name] || (typeof keyName === "function" ? keyName(e) : null);
   if (!k) return;
-  e.preventDefault(); e.stopImmediatePropagation();
+  e.preventDefault(); e.stopPropagation();
+  if (e.stopImmediatePropagation) e.stopImmediatePropagation();
   if (k === "left") { NF434.focus = (NF434.focus + NF434_ACTS.length - 1) % NF434_ACTS.length; nf434Draw(); }
   else if (k === "right") { NF434.focus = (NF434.focus + 1) % NF434_ACTS.length; nf434Draw(); }
   else if (k === "enter") nf434Activate();
   else if (k === "play" || k === "playpause") nf434Resume(false);
   else if (k === "back" || k === "stop") nf434Resume(false);
-}, true);
+  /* up / down / pause: stay on the pause screen */
+}
 
 var _zap434 = zap;
 zap = function (d) { nf434End(); return _zap434.apply(this, arguments); };
