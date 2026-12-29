@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
-VERSION = "4.25.0"
+VERSION = "4.26.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -350,6 +350,161 @@ class Upstream:
 
 GATE = asyncio.Lock() if sys.version_info >= (3, 10) else None   # created in main() for older Pythons
 
+# ---------------------------------------------------------------- 4.26.0 live time-shift (buffer on pause)
+# The live ring keeps its newest bytes in RAM. With time-shift on, bytes that fall out of the RAM window are kept on disk
+# (segment files under <spool dir>/livets) back to the slowest TV client's position, bounded by NF_LIVE_TS_MIN minutes and
+# NF_LIVE_TS_MB. The TV can then pause, the proxy keeps reading the SAME single upstream connection, and playback resumes
+# from the pause point (behind live) instead of jumping back to the live edge.
+LTS = {"on": env("NF_LIVE_TS", "1") != "0", "min": float(env("NF_LIVE_TS_MIN", "30")), "mb": float(env("NF_LIVE_TS_MB", "3072")),
+       "ram_mb": float(env("NF_LIVE_TS_RAM_MB", "12")), "start_s": float(env("NF_LIVE_START_S", "0")),
+       "dir": os.path.join(env("NF_SPOOL_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "spool")), "livets"), "seq": 0, "ok": None}
+LSEG = 4 * 1048576
+
+def lts_clean_dir():
+    try:
+        if os.path.isdir(LTS["dir"]):
+            for n in os.listdir(LTS["dir"]):
+                try: os.remove(os.path.join(LTS["dir"], n))
+                except OSError: pass
+    except OSError: pass
+
+class LiveStore:
+    """byte stream [start, end) = disk segments [start, dend) + RAM tail [dend, end). Same interface as Ring."""
+    def __init__(self, owner):
+        self.o = owner; self.buf = Blocks(0); self.ev = asyncio.Event()
+        self.rate = 0.0; self._rt = now(); self._rb = 0; self.last_data = now()
+        self.segs = []          # [seg_start, seg_end, path]
+        self.dend = 0           # bytes [0, dend) are on disk (or dropped)
+        self.start = 0
+        self.disk = False; self.dir = None; self.fds = {}; self.seq = 0
+        self.written = 0
+    @property
+    def end(self): return self.buf.end
+    def _open_disk(self):
+        if self.disk or LTS["ok"] is False: return self.disk
+        try:
+            os.makedirs(LTS["dir"], exist_ok=True)
+            LTS["seq"] += 1; self.seq = LTS["seq"]; self.dir = LTS["dir"]; self.disk = True; LTS["ok"] = True
+        except OSError as e:
+            LTS["ok"] = False; log("live time-shift: disk not writable, RAM ring only:", err(e))
+        return self.disk
+    def _seg_path(self, idx): return os.path.join(LTS["dir"], "s%d-%d.seg" % (self.seq, idx))
+    def _spill(self, upto):
+        """move RAM bytes [dend, upto) to disk segments"""
+        if upto <= self.dend: return
+        data = self.buf.read(self.dend, upto - self.dend)
+        i = 0
+        while i < len(data):
+            pos = self.dend + i
+            idx = pos // LSEG; off = pos - idx * LSEG
+            k = min(len(data) - i, LSEG - off)
+            p = self._seg_path(idx)
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT)
+            try: os.pwrite(fd, data[i:i + k], off)   # absolute offset inside the segment, even if its earlier bytes were dropped
+            finally: os.close(fd)
+            if self.segs and self.segs[-1][2] == p: self.segs[-1][1] = pos + k
+            else: self.segs.append([idx * LSEG, pos + k, p])
+            i += k
+        self.dend += len(data)   # never claim bytes that were not written
+    def add(self, d):
+        self.buf.add(d); self.last_data = now(); self._rb += len(d)
+        t = now()
+        if t - self._rt >= 2:
+            inst = self._rb / (t - self._rt); self.rate = inst if self.rate == 0 else self.rate * 0.8 + inst * 0.2
+            self._rt = t; self._rb = 0
+        keep_from = self.o.keep_from() if LTS["on"] else None
+        ram_cap = int(CFG["ring_mb"] * 1048576)
+        if keep_from is not None and self._open_disk():
+            ram_cap = min(ram_cap, int(LTS["ram_mb"] * MB))
+            spill_to = self.end - ram_cap
+            if spill_to > self.dend:
+                try: self._spill(spill_to)
+                except OSError as e:
+                    log("live time-shift: disk write failed, RAM ring only:", err(e)); self.disk = False; LTS["ok"] = False
+            # retention: keep back to the slowest client, but never more than the cap
+            cap_b = int(LTS["mb"] * MB)
+            if self.rate > 0: cap_b = min(cap_b, int(self.rate * LTS["min"] * 60))
+            new_start = max(self.start, min(keep_from, self.end), self.end - max(cap_b, ram_cap))
+            if not self.disk: new_start = max(new_start, self.end - int(CFG["ring_mb"] * 1048576))
+        else:
+            new_start = max(self.start, self.end - ram_cap)
+        if new_start > self.start: self.drop_before(new_start)
+        if self.disk and self.dend > self.buf.start:
+            self.buf.drop_before(self.dend)          # RAM below dend is safely on disk
+        elif self.end - self.buf.start > ram_cap + BLK:
+            self.buf.drop_before(max(self.dend, self.end - ram_cap))
+        self.ev.set(); self.ev = asyncio.Event()
+    def drop_before(self, off):
+        off = min(off, self.end)
+        while self.segs and self.segs[0][1] <= off:
+            s = self.segs.pop(0)
+            fd = self.fds.pop(s[2], None)
+            if fd is not None:
+                try: os.close(fd)
+                except OSError: pass
+            try: os.remove(s[2])
+            except OSError: pass
+        if off > self.dend: self.dend = off
+        if off > self.buf.start: self.buf.drop_before(off)
+        self.start = max(self.start, off)
+    def _disk_read(self, pos, n):
+        out = []; got = 0
+        while got < n:
+            p = pos + got; idx = p // LSEG
+            path = self._seg_path(idx)
+            fd = self.fds.get(path)
+            if fd is None:
+                try: fd = os.open(path, os.O_RDONLY)
+                except OSError: break
+                self.fds[path] = fd
+            try: d = os.pread(fd, min(n - got, LSEG - (p - idx * LSEG)), p - idx * LSEG)
+            except OSError: break
+            if not d: break
+            out.append(d); got += len(d)
+        return b"".join(out)
+    def get(self, pos):
+        if pos < self.start: return None
+        if pos >= self.end: return b""
+        if pos >= self.buf.start: return self.buf.get(pos)
+        d = self._disk_read(pos, min(CHUNK, self.buf.start - pos))
+        return d if d else b""
+    def read(self, pos, n):
+        out = []; got = 0
+        while got < n:
+            p = pos + got
+            if p >= self.end: break
+            if p >= self.buf.start:
+                d = bytes(self.buf.get(p, n - got))
+            else:
+                d = self._disk_read(p, min(n - got, self.buf.start - p))
+            if not d: break
+            out.append(d); got += len(d)
+        return b"".join(out)
+    def secs(self): return (self.end - self.start) / self.rate if self.rate > 0 else 0
+    def aligned(self, pos):
+        pos = max(pos, self.start); c = self.read(pos, 1 << 20); i = c.find(b"\x47")
+        while 0 <= i and i + 2 * TS < len(c):
+            if c[i + TS] == 0x47 and c[i + 2 * TS] == 0x47: return pos + i
+            i = c.find(b"\x47", i + 1)
+        return pos
+    def disk_mb(self): return max(0, self.dend - self.start) / MB if self.disk else 0.0
+    def reset(self):
+        self.buf.reset(self.buf.end)
+        for fd in self.fds.values():
+            try: os.close(fd)
+            except OSError: pass
+        self.fds = {}
+        for s in self.segs:
+            try: os.remove(s[2])
+            except OSError: pass
+        self.segs = []
+        if self.dir and os.path.isdir(self.dir):   # segments dropped earlier are already gone; sweep anything of this session left behind
+            pre = "s%d-" % self.seq
+            for n in os.listdir(self.dir):
+                if n.startswith(pre):
+                    try: os.remove(os.path.join(self.dir, n))
+                    except OSError: pass
+
 # ---------------------------------------------------------------- live ring buffer
 class Ring:
     def __init__(self, cap):
@@ -382,15 +537,37 @@ class Ring:
 
 class Live:
     def __init__(self, key, path):
-        self.key = key; self.path = path; self.ring = Ring(int(CFG["ring_mb"] * 1048576))
+        self.key = key; self.path = path; self.ring = LiveStore(self) if LTS["on"] else Ring(int(CFG["ring_mb"] * 1048576))
         self.clients = 0; self.idle_since = now(); self.task = None; self.mode = CFG["prefer"]; self.fails = 0
         self.up = None; self.closed = False; self.drops = 0; self.opened = time.time(); self.sent = 0; self.reconnects = 0; self.send_rate = 0.0
         self.cpos = {}   # client id -> current position (4.18.1: cushion = how far the TV is behind live)
+        # 4.26.0 time-shift state
+        self.paused = False; self.pause_pos = None; self.last_pos = None; self.hold_until = 0.0; self.pause_hold_until = 0.0; self.jump_live = False
+        self.session = "%x" % int(time.time() * 1000)
         self.host = host_pick()
     def behind(self):
         R = self.ring
         if not self.cpos or R.rate <= 0: return 0.0
         return (R.end - min(self.cpos.values())) / R.rate
+    def keep_from(self):
+        """oldest byte the time-shift buffer must keep: the slowest connected client, or the pause point while paused"""
+        pts = list(self.cpos.values())
+        if self.paused and self.pause_pos is not None: pts.append(self.pause_pos)
+        if not pts and self.last_pos is not None and (self.paused or now() < self.hold_until): pts.append(self.last_pos)
+        if not pts: return max(0, self.ring.end - int(CFG["ring_mb"] * 1048576))   # nobody attached: behave like the plain ring
+        return max(0, min(pts) - 2 * TS)
+    def ts_status(self):
+        R = self.ring; rate = R.rate
+        pos = None
+        if self.paused and self.pause_pos is not None: pos = self.pause_pos   # banked since the pause point (socket buffers may still drain)
+        elif self.cpos: pos = min(self.cpos.values())
+        elif self.pause_pos is not None: pos = self.pause_pos
+        elif self.last_pos is not None: pos = self.last_pos
+        ahead_b = max(0, R.end - pos) if pos is not None else 0
+        return {"on": bool(LTS["on"]), "paused": bool(self.paused), "disk": bool(getattr(R, "disk", False)),
+                "ahead_s": round(ahead_b / rate, 1) if rate > 0 else 0.0, "ahead_mb": round(ahead_b / MB, 1),
+                "stored_s": round(R.secs(), 1), "stored_mb": round((R.end - R.start) / MB, 1), "disk_mb": round(R.disk_mb(), 1) if hasattr(R, "disk_mb") else 0.0,
+                "cap_min": LTS["min"], "cap_mb": LTS["mb"], "clients": self.clients}
     def urls(self):
         base = host_url(self.host, re.sub(r"\.(ts|m3u8)$", "", self.path))
         return base + ".ts", base + ".m3u8"
@@ -453,7 +630,8 @@ class Live:
         self.closed = True
         if self.task: self.task.cancel()
         if self.up: self.up.close()
-        self.ring.buf.reset(self.ring.buf.end)   # 4.18.1: release the ring now
+        if hasattr(self.ring, "reset"): self.ring.reset()
+        else: self.ring.buf.reset(self.ring.buf.end)   # 4.18.1: release the ring now
 
 STATE = {"live": None, "vod": None, "dl": None}
 LEARN = {}   # 4.20.0: live stream id -> times its stream ended within NF_LIVE_EARLY_S while someone watched
@@ -493,8 +671,10 @@ async def get_live(path):
         log("live open", redact(key))
         return L
 
-async def serve_live(path, w):
+async def serve_live(path, w, query=""):
     L = await get_live(path)
+    q = urllib.parse.parse_qs(query or "")
+    want = (q.get("nfts") or [""])[0]
     L.clients += 1; STATS["client_conns"] += 1
     try:
         w.write(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")
@@ -508,17 +688,32 @@ async def serve_live(path, w):
             except asyncio.TimeoutError: pass
         if now() - tg > 0.3: STATS["live_start_waits"] += 1; STATS["live_start_wait_s"] = round(now() - tg, 1)
         lead = int(R.rate * CFG["lead"]) if R.rate > 0 else (R.end - R.start)
+        if LTS["start_s"] > 0 and R.rate > 0: lead = max(lead, int(R.rate * LTS["start_s"]))
         pos = R.aligned(max(R.start, R.end - lead))
+        # 4.26.0: a reconnect while time-shifted (TV reopened the stream after a pause) continues from the pause point
+        if LTS["on"] and want != "live" and (L.paused or want == "resume") and L.pause_pos is not None:
+            pos = R.aligned(max(R.start, min(L.pause_pos, R.end)))
+            log("client live", redact(path), "resume from pause point, %.1fs behind live" % ((R.end - pos) / R.rate if R.rate else 0))
+        elif want == "live":
+            L.paused = False; L.pause_pos = None
+        L.jump_live = False
         log("client live", redact(path), "start %.1fs behind live (cushion %.1fs)" % ((R.end - pos) / R.rate if R.rate else 0, R.secs()))
         quiet = now(); me = object(); L.cpos[id(me)] = pos; maxlag = max(3 * CFG["lead"], 60)
         while not L.closed or pos < R.end:
             d = R.get(pos)
             if d is None:   # fell off the back of the ring (client too slow) -> jump
                 pdiag("live client fell off the ring, jump"); pos = R.aligned(R.start); continue
-            if d and R.rate > 0 and (R.end - pos) / R.rate > maxlag:   # real backlog (TV reading slower than live): cap it at NF_LEAD
+            if L.jump_live:   # 4.26.0: "jump to live" from the TV
+                L.jump_live = False; L.paused = False; L.pause_pos = None
+                np_ = R.aligned(max(R.start, R.end - lead))
+                if np_ > pos: pos = np_; L.cpos[id(me)] = pos
+                log("client live: jump to live"); continue
+            if d and R.rate > 0 and (R.end - pos) / R.rate > maxlag and not (LTS["on"] and isinstance(R, LiveStore)):   # real backlog (TV reading slower than live): cap it at NF_LEAD
                 pdiag("live client %.0fs behind live, jump to %ss" % ((R.end - pos) / R.rate, CFG["lead"])); pos = R.aligned(max(R.start, R.end - int(R.rate * CFG["lead"]))); continue
+            if d and LTS["on"] and isinstance(R, LiveStore) and pos < R.start:   # fell behind the time-shift cap
+                pos = R.aligned(R.start); continue
             if d:
-                w.write(d); pos += len(d); L.cpos[id(me)] = pos; L.sent += len(d); quiet = now(); await w.drain(); continue
+                w.write(d); pos += len(d); L.cpos[id(me)] = pos; L.last_pos = pos; L.sent += len(d); quiet = now(); await w.drain(); continue
             if now() - quiet > CFG["client_stall"]: log("client live: no data for %ds, closing" % CFG["client_stall"]); break
             ev = R.ev
             try: await asyncio.wait_for(ev.wait(), 2)
@@ -527,7 +722,10 @@ async def serve_live(path, w):
     except (ConnectionError, asyncio.CancelledError, OSError):
         pass
     finally:
-        L.clients -= 1; L.idle_since = now(); L.cpos.pop(id(me), None) if "me" in locals() else None
+        L.clients -= 1; L.idle_since = now()
+        if "me" in locals():
+            if L.paused and id(me) in L.cpos: L.pause_pos = L.cpos[id(me)]; L.hold_until = now() + 120
+            L.cpos.pop(id(me), None)
 
 # ---------------------------------------------------------------- VOD read-ahead
 MB = 1048576
@@ -3216,6 +3414,8 @@ async def handle(r, w):
                 if "stall" in body or "error" in body: log("tv-diag:", body[:200])
                 return reply(w, 200, {"ok": True})
             return reply(w, 200, {"ok": True, "events": DIAG[-300:]})
+        if path == "/live/ts":   # 4.26.0 live time-shift control: cmd=pause|resume|live|status|config
+            return reply(w, 200, live_ts_cmd(urllib.parse.parse_qs(urllib.parse.urlsplit(target).query)))
         if path == "/vod/hold":   # 4.20.0: the TV app waits for a cushion (outage / reserve build): keep the title open and filling for up to 120 s per call
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(target).query); V = STATE["vod"]
             try: secs = max(1.0, min(120.0, float((q.get("s") or ["60"])[0])))
@@ -3241,7 +3441,7 @@ async def handle(r, w):
         if meth not in ("GET", "HEAD") or not CFG["upstream"] or not re.match(r"^/(live|movie|series)/[^/]+/[^/]+/[\w.-]+$", path):
             w.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
         ACT["t"] = now()   # 4.19.4: any TV stream request stops the channel checker at once
-        if path.startswith("/live/"): await serve_live(path, w)
+        if path.startswith("/live/"): await serve_live(path, w, urllib.parse.urlsplit(target).query)
         else: await serve_vod(path, headers, w, r)
     except Exception as e:
         if CFG["log"] == "debug": log("handler error:", e)
@@ -3269,6 +3469,31 @@ def vod_state(V, ahead):
     stored = V.sp.stored() if V.sp_on() else max(0, V.we - V.ws)
     return {"state": st, "ahead_s": ahead_s, "stored_mb": round(stored / MB, 1), "ratio": ratio, "bitrate_mbps": round(br * 8 / 1e6, 2) if br else None,
             "target_s": CFG["target_s"], "eta_s": eta, "spool": V.sp_on(), "outage_s": round(t - V.fail_t0) if st == "outage" else 0, "missing": st == "missing"}
+def live_ts_cmd(q):
+    cmd = (q.get("cmd") or ["status"])[0]
+    if "on" in q: LTS["on"] = q["on"][0] not in ("0", "false", "off")
+    for k, key, lo, hi in (("cap_min", "min", 1, 240), ("cap_mb", "mb", 64, 65536), ("start_s", "start_s", 0, 60)):
+        if k in q:
+            try: LTS[key] = max(lo, min(hi, float(q[k][0])))
+            except ValueError: pass
+    L = STATE["live"]
+    if L and not L.closed:
+        if cmd == "pause":
+            L.paused = True
+            if L.cpos: L.pause_pos = min(L.cpos.values())
+            elif L.last_pos is not None: L.pause_pos = L.last_pos
+            L.pause_hold_until = now() + LTS["min"] * 60
+            log("live time-shift: paused, buffering ahead")
+        elif cmd == "resume":
+            L.paused = False; L.hold_until = 0.0
+            log("live time-shift: resumed")
+        elif cmd == "live":
+            L.paused = False; L.pause_pos = None; L.jump_live = True; L.hold_until = 0.0
+            log("live time-shift: jump to live requested")
+    st = L.ts_status() if L and not L.closed and hasattr(L, "ts_status") else {"on": bool(LTS["on"]), "paused": False, "ahead_s": 0.0, "ahead_mb": 0.0}
+    st["ok"] = True; st["cmd"] = cmd; st["live"] = bool(L and not L.closed)
+    return st
+
 def status():
     L, V = STATE["live"], STATE["vod"]
     s = dict(STATS); s["uptime_s"] = int(time.time() - s.pop("started")); s["upstream_set"] = bool(CFG["upstream"])
@@ -3283,6 +3508,9 @@ def status():
     try: s["subs"] = {"enabled": bool(subs_key()), "downloads": SUBS["downloads"], "remaining": SUBS["remaining"]}
     except Exception: pass
     if L: s["live"] = {"stream": redact(L.key), "mode": L.mode, "clients": L.clients, "cushion_s": round(L.behind(), 1), "ring_s": round(L.ring.secs(), 1), "kbps": int(L.ring.rate * 8 / 1000), "drops": L.drops, "reconnects": L.reconnects, "since_data_s": round(now() - L.ring.last_data, 1), "send_mbps": round(L.send_rate * 8 / 1e6, 2)}
+    if L and hasattr(L, "ts_status"): s["live"]["ts"] = L.ts_status()
+    elif not L: pass
+    s["live_ts"] = {"on": bool(LTS["on"]), "cap_min": LTS["min"], "cap_mb": LTS["mb"], "start_s": LTS["start_s"], "disk_ok": LTS["ok"]}
     t = now(); win = [x for x in LAG["win"] if t - x[0] < 60]; s["loop_lag"] = {"max60_ms": int(max([x[1] for x in win] or [0]) * 1000), "over250ms_60s": sum(1 for x in win if x[1] > 0.25)}
     if V:
         ahead = max(0, V.we - V.want); cons = V.send_rate if V.send_rate > 50000 else 0
@@ -3348,7 +3576,7 @@ async def reaper():
         for k in ("live", "vod"):
             X = STATE[k]
             if k == "vod" and X and X.caching_on_pause(): continue   # 4.23.0: always-cache-on-pause keeps banking VOD spool to NAS disk
-            if X and X.clients <= 0 and now() - X.idle_since > (CFG["vod_idle"] if k == "vod" else CFG["idle"]) and now() > getattr(X, "hold_until", 0):   # 4.20.0: /vod/hold keeps a title filling while the TV waits
+            if X and X.clients <= 0 and now() - X.idle_since > (CFG["vod_idle"] if k == "vod" else CFG["idle"]) and now() > getattr(X, "hold_until", 0) and not (k == "live" and getattr(X, "paused", False) and now() < getattr(X, "pause_hold_until", 0)):   # 4.20.0: /vod/hold keeps a title filling while the TV waits
                 async with GATE:
                     if STATE[k] is X and X.clients <= 0:
                         X.close(); STATE[k] = None; pdiag(k, "idle %ds, upstream closed" % (CFG["vod_idle"] if k == "vod" else CFG["idle"]))
@@ -3358,6 +3586,7 @@ async def main():
     global GATE
     if GATE is None: GATE = asyncio.Lock()
     if not CFG["upstream"]: log("WARNING: NF_UPSTREAM not set - stream requests will 404 (health/status still work)")
+    lts_clean_dir()   # 4.26.0: drop live time-shift segments left by a previous run
     srv = await asyncio.start_server(handle, CFG["listen"], CFG["port"])
     log("nfproxy", VERSION, "listening on %s:%d  lead=%ss ring=%sMB vod_ahead=%sMB prefer=%s" % (CFG["listen"], CFG["port"], CFG["lead"], CFG["ring_mb"], CFG["vod_ahead_mb"], CFG["prefer"]))
     asyncio.ensure_future(reaper())

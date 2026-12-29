@@ -14,7 +14,12 @@
   function pad2(n) { n = Math.max(0, Math.floor(+n || 0)); return (n < 10 ? "0" : "") + n; }
   function S(c, t) { return { c: c, t: String(t) }; }
   function html(lines) {
-    return lines.map(function (l) { return l.map(function (x) { return x.c ? '<span class="' + x.c + '">' + spEsc(x.t) + "</span>" : spEsc(x.t); }).join(""); }).join("\n");
+    /* 4.35.0: every line is its own white-space:pre block row. Art rows carry a fixed 60ch width and the bar row a fixed
+       width too, so a long text line can never re-centre or reflow the cartoon, and rows stay a fixed grid. */
+    return lines.map(function (l) {
+      var body = l.segs.map(function (x) { return x.c ? '<span class="' + x.c + '">' + spEsc(x.t) + "</span>" : spEsc(x.t); }).join("");
+      return '<div class="nl' + (l.k ? " " + l.k : "") + '">' + (body || " ") + "</div>";
+    }).join("");
   }
   function rep(ch, n) { return n > 0 ? new Array(n + 1).join(ch) : ""; }
 
@@ -215,15 +220,15 @@ function render(st) {
   var M = meta(), SR = source(px, fresh), v = fresh && px && P.vod ? px.vod : null, lv = fresh && px && !P.vod ? px.live : null;
   if (SP.thCur == null) lookNext();
   var themeCls = THEMES[SP.thCur] || "";
-  if (e.className !== themeCls) e.className = themeCls;
-  var W = CW, L = [], i;
+  var L = [], i;
+  function row(k, segs) { L.push({ k: k, segs: segs }); }
   /* small classic wordmark */
-  L.push([S("wm", "\u25C6  N I C K F L I X  \u25C6")]);
-  L.push([]);
+  row("wm", [S("wm", "\u25C6  N I C K F L I X  \u25C6")]);
+  row("", []);
   var rows;
   try { rows = cartoon(f, pct); } catch (er) { rows = []; }
-  for (i = 0; i < CH; i++) L.push(rows[i] || []);
-  L.push([]);
+  for (i = 0; i < CH; i++) row("nf-art", rows[i] || []);
+  row("", []);
   /* line 1: braille spinner + stage + title */
   var l1 = [S("sp", SPIN[f % SPIN.length]), S("stx", " " + String(st.stage || ""))];
   if (M.type === "SERIES") l1.push(S("dim", "  \u00B7  "), S("ti", cut(M.title, 30)), S("dim", "  \u00B7  "), S("epi", cut(M.sub, 28)));
@@ -232,7 +237,7 @@ function render(st) {
     if (M.year) l1.push(S("yr", " (" + M.year + ")"));
     if (M.type === "LIVE" && M.sub) l1.push(S("dim", "  \u00B7  "), S("epi", cut(M.sub, 26)));
   }
-  L.push(l1);
+  row("tx", l1);
   /* line 2: progress bar + % + time ahead */
   var ahead = "";
   if (v) { if (nz(v.ahead_s)) ahead = secs(v.ahead_s) + " ahead"; else if (nz(v.cushion_s)) ahead = secs(v.cushion_s) + " ahead"; }
@@ -240,7 +245,7 @@ function render(st) {
   var pb = barSegs(pct, 30, f);
   pb.push(pct != null ? S("pc", "  " + ("   " + Math.round(pct)).slice(-3) + "%") : S("dim", "    \u00B7\u00B7\u00B7"));
   if (ahead) pb.push(S("dim", "  \u00B7  "), S("eta", ahead));
-  L.push(pb);
+  row("bar", pb);
   /* line 3: source + format + key numbers (empty / zero fields omitted) */
   var bits = [[srcName(SR), "src"]];
   var spec = ""; try { spec = streamSpec(); } catch (e3) {}
@@ -257,10 +262,13 @@ function render(st) {
   } else if (pxl && pxl.a && !/^0(\.0)? MB/.test(pxl.a)) bits.push([pxl.a, "v"]);
   var l3 = [];
   bits.forEach(function (b, k) { if (k) l3.push(S("dim", "  \u00B7  ")); l3.push(S(b[1], b[0])); });
-  L.push(l3);
-  var W = CW;
-  for (i = 0; i < L.length; i++) W = Math.max(W, len(L[i]));
-  L = L.map(function (l) { return centre(l, W); });
+  /* live: the channel info bar owns the bottom of the screen; drop the telemetry line while that bar is showing */
+  var liveOsd = false;
+  try { liveOsd = M.type === "LIVE" && typeof osdVisible === "function" && osdVisible(); } catch (e4) {}
+  if (!liveOsd) row("tx", l3);
+  var liveCls = M.type === "LIVE" ? " nf-live" : "";
+  var cls = (themeCls + liveCls).replace(/^ /, "");
+  if (e.className !== cls) e.className = cls;
   var out = html(L);
   if (out !== SP.lastHtml) { e.innerHTML = out; SP.lastHtml = out; }
 }

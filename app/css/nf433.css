@@ -84,3 +84,18 @@
 #intro .sw-refl { filter: none; }
 #intro .fl-logo { filter: none; }
 body.nfspin-on #osd-title,body.nfspin-on #osd-epg{visibility:hidden}
+
+/* 4.35.0 - loader rows are a fixed monospace grid.
+   Root cause of the deformed cartoon on the TV: the nfmono.woff shipped in 4.34.0 failed to decode (invalid glyph flags in the
+   braille spinner glyphs), so the TV drew the art in a proportional fallback font. The font is rebuilt; on top of that every
+   line is now its own white-space:pre row, art rows are exactly 60ch wide and the progress bar row has its own fixed width,
+   and rows are centred by layout instead of by padding spaces, so no line can shift or reflow the cartoon. */
+#nfspin{display:flex;flex-direction:column;align-items:center;white-space:normal;font-weight:400;font-synthesis:none;
+  font-variant-ligatures:none;font-kerning:none;letter-spacing:0;word-spacing:0}
+#nfspin.off{display:none}
+#nfspin .nl{display:block;white-space:pre;text-align:center;letter-spacing:0;word-spacing:0;font-weight:400;min-height:1.42em;
+  max-width:1760px;overflow:hidden}
+#nfspin .nl.nf-art{width:60ch;text-align:left}
+#nfspin .nl.bar{width:60ch;text-align:center}
+#nfspin .nl span{letter-spacing:0;font-weight:400}
+#nfspin.nf-live{top:36%}

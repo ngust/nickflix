@@ -1,0 +1,22 @@
+/* NickFlix 4.35.0 - live pause / time-shift buffer screen */
+#nf434-lp{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);z-index:70;min-width:980px;padding:40px 64px 34px;
+  background:rgba(8,10,16,.82);border-radius:22px;color:#eef1f5;font-family:"Samsung One","SamsungOneUI","Helvetica Neue",Arial,sans-serif;text-align:center;pointer-events:none}
+#nf434-lp.off{display:none}
+#nf434-lp .lp-k{font-size:24px;font-weight:800;letter-spacing:5px;color:#ff5a5f;margin-bottom:10px}
+#nf434-lp .lp-t{font-size:44px;font-weight:800;color:#fff;margin-bottom:6px}
+#nf434-lp .lp-s{font-size:26px;color:#c9d2dc;margin-bottom:22px}
+#nf434-lp .lp-big{font:700 64px/1.1 "NFMono","DejaVu Sans Mono",monospace;color:#5fffd7}
+#nf434-lp .lp-big span{font:500 28px/1 sans-serif;color:#c9d2dc;margin-left:10px}
+#nf434-lp .lp-bar{font:400 30px/1.4 "NFMono","DejaVu Sans Mono",monospace;color:#d6dee7;margin-top:14px;white-space:pre}
+#nf434-lp .lp-fill{color:#3fe0bd}
+#nf434-lp .lp-rest{color:#3d4a55}
+#nf434-lp .lp-mb{font-size:24px;color:#aeb9c6;margin-top:6px}
+#nf434-lp .lp-acts{margin-top:28px;display:flex;justify-content:center;gap:22px}
+#nf434-lp .lp-btn{font-size:28px;font-weight:700;padding:14px 30px;border-radius:14px;background:rgba(255,255,255,.08);border:3px solid rgba(255,255,255,.14);color:#e6ebf0}
+#nf434-lp .lp-btn.foc{background:#fff;color:#0b0b0f;border-color:#fff}
+#nf434-lp .lp-hint{margin-top:22px;font-size:22px;color:#9aa6b2}
+body.nf434-paused #osd{opacity:0}
+
+body.nf434-paused #nfspin{display:none}
+#nf434-lp .lp-btn{white-space:nowrap;flex:none}
+#nf434-lp .lp-rest{color:#5b6a78}
