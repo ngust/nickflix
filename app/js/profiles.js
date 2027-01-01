@@ -7,7 +7,8 @@ var LIVE_DEFAULT_CTYPES = { US: ["Sports", "PPV & Events", "News"] };
 
 var profiles = lsGet("nf_profiles", null);
 if (!profiles || !profiles.list || !profiles.list.length) {
-  profiles = { list: [{ id: "p1", name: "Nick", av: 0 }], last: "p1", seq: 1 };
+  var defName = (window.NF_TIZEN24_BUILD || (window.NF_CONFIG && NF_CONFIG.deviceId && NF_CONFIG.deviceId !== "main")) ? "Jake" : "Nick";
+  profiles = { list: [{ id: "p1", name: defName, av: defName === "Jake" ? 2 : 0 }], last: "p1", seq: 1 };
   // migrate v1 filters into the first profile
   var v1 = lsGet("nickflix_settings_v1", null);
   if (v1) lsSet("nf_p_p1", { st: { v: { langs: v1.langs || {}, genresOff: v1.genresOff || {}, sourcesOff: v1.sourcesOff || {} } } });

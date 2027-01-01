@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
-VERSION = "4.26.0"
+VERSION = "4.27.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -92,6 +92,8 @@ CFG = {
     "client_stall": float(env("NF_CLIENT_STALL", "75")),     # give up on a TV client if no data for this long
     "seek_debounce": float(env("NF_SEEK_DEBOUNCE", "0.3")),    # out-of-window seek while older TV requests are still open: wait this long so a burst of seeks opens the provider once
     "ua": env("NF_UA", ""), "log": env("NF_LOG", "info"),
+    "primary_clients": [x.strip().lower() for x in env("NF_PRIMARY_CLIENTS", "192.168.1.75,main").split(",") if x.strip()],   # 4.27.0: primary TV IPs / device IDs that always win the iBoostv slot
+    "primary_clients_strict": env("NF_PRIMARY_CLIENTS_STRICT", "0") == "1",   # 4.27.0: when 1, loopback without nfdev is not auto-primary
     "dead_ttl": float(env("NF_DEAD_TTL", "90")),                # 4.19.4: a title the provider has no file for is answered 502 at once for this long (no provider open per TV retry)
     "chk": env("NF_CHK", "1") != "0",                            # 4.19.4: dead live channel checker (/chk/*), only while nothing plays
     "chk_bytes": int(float(env("NF_CHK_KB", "192")) * 1024), "chk_secs": float(env("NF_CHK_SECS", "3")), "chk_gap": float(env("NF_CHK_GAP", "1.2")), "chk_retry": float(env("NF_CHK_RETRY", "60")),
@@ -536,8 +538,8 @@ class Ring:
         return pos
 
 class Live:
-    def __init__(self, key, path):
-        self.key = key; self.path = path; self.ring = LiveStore(self) if LTS["on"] else Ring(int(CFG["ring_mb"] * 1048576))
+    def __init__(self, key, path, owner="main", owner_primary=True):
+        self.owner = owner; self.owner_primary = owner_primary; self.key = key; self.path = path; self.ring = LiveStore(self) if LTS["on"] else Ring(int(CFG["ring_mb"] * 1048576))
         self.clients = 0; self.idle_since = now(); self.task = None; self.mode = CFG["prefer"]; self.fails = 0
         self.up = None; self.closed = False; self.drops = 0; self.opened = time.time(); self.sent = 0; self.reconnects = 0; self.send_rate = 0.0
         self.cpos = {}   # client id -> current position (4.18.1: cushion = how far the TV is behind live)
@@ -633,7 +635,52 @@ class Live:
         if hasattr(self.ring, "reset"): self.ring.reset()
         else: self.ring.buf.reset(self.ring.buf.end)   # 4.18.1: release the ring now
 
-STATE = {"live": None, "vod": None, "dl": None}
+STATE = {"live": None, "vod": None, "vod_sec": None, "dl": None}
+SLOT_MSG = "Unavailable while the other TV is using the connection"
+SLOT = {"handoffs": {}, "denies": {}, "handoff_seq": 0, "handoff_count": 0, "deny_count": 0, "sim_busy_until": 0.0}
+def client_info(w, headers, query=""):
+    """4.27.0: identify calling TV by nfdev param / X-NF-Device header or remote IP"""
+    peer = w.get_extra_info("peername") if w is not None else None
+    ip = str(peer[0]) if peer else ""
+    q = urllib.parse.parse_qs(query or "")
+    dev = (q.get("nfdev") or [headers.get("x-nf-device", "")])[0].strip()
+    prim = set(CFG["primary_clients"])
+    if dev:
+        is_primary = dev.lower() in prim
+    else:
+        is_primary = (ip.lower() in prim) or (ip in ("127.0.0.1", "::1") and not CFG["primary_clients_strict"])
+    cid = (dev or ip or "unknown").lower()
+    return {"ip": ip, "dev": dev, "id": cid, "primary": is_primary}
+def primary_slot_busy():
+    """4.27.0: True when primary TV currently holds the single iBoostv upstream slot"""
+    if SLOT["sim_busy_until"] > now(): return True
+    L = STATE["live"]
+    if L and not L.closed and getattr(L, "owner_primary", True):
+        return True
+    V = STATE["vod"]
+    if V and not V.closed and getattr(V, "owner_primary", True) and V.source != "real-debrid":
+        if V.clients > 0 or V.feeding() or now() < getattr(V, "hold_until", 0) or (now() - V.idle_since < CFG["vod_idle"]):
+            return True
+    return False
+def slot_owner_name():
+    if SLOT["sim_busy_until"] > now(): return "primary(sim)"
+    L = STATE["live"]
+    if L and not L.closed: return "primary" if getattr(L, "owner_primary", True) else L.owner
+    V = STATE["vod"]
+    if V and not V.closed and V.source != "real-debrid": return "primary"
+    VS = STATE["vod_sec"]
+    if VS and not VS.closed and VS.source != "real-debrid": return VS.owner
+    return None
+def slot_mark_deny(cid, path=""):
+    SLOT["deny_count"] += 1
+    SLOT["denies"][cid] = {"at": now(), "reason": "slot_busy", "message": SLOT_MSG, "path": redact(path) if path else ""}
+def slot_mark_handoff(cid, mode, path="", msg=""):
+    SLOT["handoff_seq"] += 1
+    if mode == "reopen_rd": SLOT["handoff_count"] += 1
+    SLOT["handoffs"][cid] = {"seq": SLOT["handoff_seq"], "mode": mode, "path": redact(path) if path else "", "at": now(), "message": msg}
+def reply_slot_busy(w, cid, path=""):
+    slot_mark_deny(cid, path)
+    reply(w, 503, {"ok": False, "error": "slot_busy", "message": SLOT_MSG}, extra_hdr="X-NF-Reason: slot_busy\r\nAccess-Control-Expose-Headers: X-NF-Reason\r\n")
 LEARN = {}   # 4.20.0: live stream id -> times its stream ended within NF_LIVE_EARLY_S while someone watched
 def live_learn(L, life):
     m = re.search(r"/(\d+)$", L.key)
@@ -648,31 +695,75 @@ def live_learn(L, life):
             STATS["live_learned_dead"] = STATS.get("live_learned_dead", 0) + 1
             pdiag("live channel %d ends within seconds again and again: listed as dead (the nightly check brings it back if it recovers)" % sid)
 
-async def stop_all(reason):
+async def stop_all(reason, for_primary=True):
     """close whatever upstream is open and wait NF_GAP so a 1-connection provider releases the slot"""
     had = False
-    if STATE["live"]: STATE["live"].close(); STATE["live"] = None; had = True
-    if STATE["vod"]: STATE["vod"].close(); STATE["vod"] = None; had = True
+    if STATE["live"]:
+        L = STATE["live"]
+        if for_primary and not getattr(L, "owner_primary", True):
+            slot_mark_deny(L.owner, L.key)
+            slot_mark_handoff(L.owner, "unavailable", L.key, SLOT_MSG)
+        L.close(); STATE["live"] = None; had = True
+    if for_primary and STATE["vod"]:
+        STATE["vod"].close(); STATE["vod"] = None; had = True
+    if for_primary and STATE["vod_sec"] and not STATE["vod_sec"].closed and STATE["vod_sec"].source != "real-debrid":
+        # 4.27.0: primary TV preempts secondary TV's iBoostv VOD; immediately release upstream and hand off to RD in background
+        VS = STATE["vod_sec"]
+        VS.preempt_upstream()
+        had = True
+        asyncio.ensure_future(VS.handoff_to_rd())
     if STATE["dl"]:
         dl_job = STATE["dl"]; STATE["dl"] = None
         if await dl_stop_job(dl_job, "paused for " + reason): had = True
     if had:
         log("upstream closed:", reason); await asyncio.sleep(CFG["gap"])
 
-async def get_live(path):
+async def get_live(path, cli=None):
     key = re.sub(r"\.(ts|m3u8)$", "", path)
+    is_primary = (not cli) or cli["primary"]
+    owner = (cli["id"] if cli else "main")
     L = STATE["live"]
-    if L and L.key == key and not L.closed: return L
+    if L and L.key == key and not L.closed:
+        if is_primary and not getattr(L, "owner_primary", True):
+            L.owner_primary = True; L.owner = owner   # primary joins same live channel
+        return L
     async with GATE:
         L = STATE["live"]
-        if L and L.key == key and not L.closed: return L
-        await stop_all("switch to live " + redact(key))
-        L = Live(key, path); STATE["live"] = L; L.task = asyncio.ensure_future(L.run())
+        if L and L.key == key and not L.closed:
+            if is_primary and not getattr(L, "owner_primary", True):
+                L.owner_primary = True; L.owner = owner
+            return L
+        if not is_primary:
+            if primary_slot_busy():
+                return None
+            # Secondary switching from its own iBoostv VOD or live to live
+            had = False
+            if STATE["live"] and not getattr(STATE["live"], "owner_primary", True):
+                STATE["live"].close(); STATE["live"] = None; had = True
+            if STATE["vod_sec"] and not STATE["vod_sec"].closed and STATE["vod_sec"].source != "real-debrid":
+                STATE["vod_sec"].close(); STATE["vod_sec"] = None; had = True
+            if STATE["dl"]:
+                dl_job = STATE["dl"]; STATE["dl"] = None
+                if await dl_stop_job(dl_job, "paused for secondary live"): had = True
+            if had:
+                log("upstream closed: secondary live", redact(key)); await asyncio.sleep(CFG["gap"])
+            L = Live(key, path, owner=owner, owner_primary=False); STATE["live"] = L; L.task = asyncio.ensure_future(L.run())
+            log("live open (secondary %s)" % owner, redact(key))
+            return L
+        await stop_all("switch to live " + redact(key), for_primary=True)
+        L = Live(key, path, owner=owner, owner_primary=True); STATE["live"] = L; L.task = asyncio.ensure_future(L.run())
         log("live open", redact(key))
         return L
 
-async def serve_live(path, w, query=""):
-    L = await get_live(path)
+async def serve_live(path, w, query="", cli=None):
+    if cli and not cli["primary"] and primary_slot_busy():
+        L0 = STATE["live"]
+        key0 = re.sub(r"\.(ts|m3u8)$", "", path)
+        if not (L0 and L0.key == key0 and not L0.closed):
+            reply_slot_busy(w, cli["id"], path); return
+    L = await get_live(path, cli=cli)
+    if L is None:
+        reply_slot_busy(w, cli["id"] if cli else "secondary", path); return
     q = urllib.parse.parse_qs(query or "")
     want = (q.get("nfts") or [""])[0]
     L.clients += 1; STATS["client_conns"] += 1
@@ -1310,8 +1401,8 @@ def rd_status():
     }
 
 class Vod:
-    def __init__(self, path):
-        self.path = path; self.url = CFG["upstream"] + path; self.size = None; self.ctype = "video/mp4"
+    def __init__(self, path, owner="main", owner_primary=True):
+        self.owner = owner; self.owner_primary = owner_primary; self.preempted = False; self.handoff_pending = False; self.path = path; self.url = CFG["upstream"] + path; self.size = None; self.ctype = "video/mp4"
         self.buf = Blocks(0); self.want = 0; self.seq = 0; self.active = set(); self.last_start = 0.0; self.task = None; self.closed = False; self.up = None
         self.ev = asyncio.Event(); self.err = None; self.clients = 0; self.idle_since = now(); self.paused = False
         self.sent = 0; self.got = 0; self.reconnects = 0; self.restarts = 0; self.send_rate = 0.0; self.intake_rate = 0.0; self.cons_rate = 0.0
@@ -1341,6 +1432,42 @@ class Vod:
         if self.sp.stored() >= SPOOL["cap_mb"] * MB: return False
         if now() - self.idle_since >= CFG["pause_cache_max_s"]: return False
         return True
+    def preempt_upstream(self):
+        """4.27.0: immediately drop iBoostv upstream so primary TV gets the slot with zero delay"""
+        self.preempted = True; self.handoff_pending = True
+        if self.task: self.task.cancel(); self.task = None
+        if self.up: self.up.close(); self.up = None
+        self.notify()
+    async def handoff_to_rd(self):
+        """4.27.0: resolve Real-Debrid for a preempted secondary VOD session so the app can reopen at the same timestamp"""
+        try:
+            self.buf.reset(0); self.size = None; self.pins = []; self.want = 0; self.err = None
+            if self.sp is not None:
+                try: self.sp.close()
+                except Exception: pass
+                self.sp = None
+            ok = False
+            if CFG["rd_token"]:
+                ok = await self.resolve_debrid()
+            if ok and not self.closed:
+                self.preempted = False; self.handoff_pending = False
+                slot_mark_handoff(self.owner, "reopen_rd", self.path)
+                log("slot handoff -> real-debrid for %s: %s" % (self.owner, redact(self.path)))
+                await self.start(0)
+            else:
+                self.err = "slot_busy"; self.handoff_pending = False
+                slot_mark_deny(self.owner, self.path)
+                slot_mark_handoff(self.owner, "unavailable", self.path, SLOT_MSG)
+                log("slot handoff unavailable for %s: %s" % (self.owner, redact(self.path)))
+                self.close()
+                if STATE["vod_sec"] is self: STATE["vod_sec"] = None
+        except Exception as e:
+            log("handoff_to_rd error:", err(e))
+            self.err = "slot_busy"; self.handoff_pending = False
+            slot_mark_deny(self.owner, self.path)
+            slot_mark_handoff(self.owner, "unavailable", self.path, SLOT_MSG)
+            self.close()
+            if STATE["vod_sec"] is self: STATE["vod_sec"] = None
     async def resolve_debrid(self, meta_hint=None):
         res = await rd_resolve_vod(self.path, meta_hint=meta_hint)
         if res and res.get("url"):
@@ -1530,6 +1657,8 @@ class Vod:
                 if self.rd_url:
                     self.rd_fails += 1
                     if self.rd_fails >= 2 or any(code in str(e) for code in ("HTTP 403", "HTTP 404", "HTTP 410", "HTTP 451")):
+                        if not self.owner_primary and primary_slot_busy():
+                            self.err = "slot_busy"; slot_mark_deny(self.owner, self.path); self.notify(); return
                         pdiag("debrid: CDN error on %s (%s) -> falling back to upstream" % (redact(self.path), err(e)))
                         self.rd_url = None; self.source = "upstream"; RD_CACHE.pop(redact(self.path), None)
                         RD["fallbacks"] += 1; RD["last_source"] = "upstream"
@@ -1562,32 +1691,60 @@ class Vod:
         self.pins = []
         self.notify()
 
-async def serve_vod(path, headers, w, r=None):
+async def serve_vod(path, headers, w, r=None, cli=None):
+    is_primary = (not cli) or cli["primary"]
+    owner = (cli["id"] if cli else "main")
+    state_key = "vod" if is_primary else "vod_sec"
     m = re.match(r"bytes=(\d*)-(\d*)", headers.get("range", ""))
     off = int(m.group(1)) if m and m.group(1) else 0
     endreq = int(m.group(2)) if m and m.group(2) else None
-    # 4.18.1 seek handling: every TV request gets a sequence number; only the newest live request may move the single
-    # upstream. A burst of out-of-window seeks is debounced (NF_SEEK_DEBOUNCE) so the provider is reopened once, at the
-    # last position. An older request that falls out of the window waits while a newer one is connected (e.g. an index
-    # read at the end of the file) and follows only when it is the newest again; a closed TV connection just ends.
-    # 4.19.1: head/tail probes (AVPlay reads header + index on every open / seek / recovery) are answered from small pinned
-    # copies, or from a side fetch, and never replace the read-ahead window that is feeding the playing connection.
-    V = STATE["vod"]; myseq = None
-    if V and V.path == path and not V.closed:
+    V = STATE[state_key]; myseq = None; cs = None
+    if V and V.path == path and not V.closed and not getattr(V, "handoff_pending", False):
         V.seq += 1; myseq = V.seq; V.active.add(myseq)
-        if not V.near(off) and V.pin_get(off, 1) is None and not V.sp_has(off) and CFG["seek_debounce"] > 0 and len(V.active) > 1:   # only when other TV requests are still open (a seek burst)
+        if not V.near(off) and V.pin_get(off, 1) is None and not V.sp_has(off) and CFG["seek_debounce"] > 0 and len(V.active) > 1:
             await asyncio.sleep(CFG["seek_debounce"])
             if V.seq != myseq: STATS["seeks_coalesced"] += 1
     try:
+        # If a secondary handoff is currently resolving RD, wait briefly for it to settle
+        if not is_primary and STATE["vod_sec"] and STATE["vod_sec"].path == path and getattr(STATE["vod_sec"], "handoff_pending", False):
+            tw = now()
+            while STATE["vod_sec"] and STATE["vod_sec"].path == path and getattr(STATE["vod_sec"], "handoff_pending", False) and now() - tw < 12:
+                await asyncio.sleep(0.15)
         async with GATE:
-            V2 = STATE["vod"]
-            if V2 and V2.path == path and V2.err and now() - V2.err_at > (CFG["dead_ttl"] if V2.err.startswith("provider has no stream") else 8):   # an earlier failure is old enough: try the provider again (4.19.4: a title with no file waits NF_DEAD_TTL)
-                V2.close(); STATE["vod"] = None; V2 = None
+            V2 = STATE[state_key]
+            if V2 and V2.path == path and V2.err and now() - V2.err_at > (CFG["dead_ttl"] if V2.err.startswith("provider has no stream") else 8):
+                V2.close(); STATE[state_key] = None; V2 = None
             if not V2 or V2.path != path or V2.closed:
-                await stop_all("switch to vod " + redact(path))
-                V2 = Vod(path); STATE["vod"] = V2; V2.sp_attach()
-                if CFG["rd_token"] and not (V2.sp_on() and V2.size and V2.sp.run_end(0) >= V2.size):
-                    await V2.resolve_debrid()
+                if is_primary:
+                    await stop_all("switch to vod " + redact(path), for_primary=True)
+                    V2 = Vod(path, owner=owner, owner_primary=True); STATE["vod"] = V2; V2.sp_attach()
+                    if CFG["rd_token"] and not (V2.sp_on() and V2.size and V2.sp.run_end(0) >= V2.size):
+                        await V2.resolve_debrid()
+                else:
+                    # 4.27.0: Secondary VOD prefers iBoostv when slot is free, else Real-Debrid (never preempts primary)
+                    if primary_slot_busy():
+                        V2 = Vod(path, owner=owner, owner_primary=False)
+                        ok = await V2.resolve_debrid() if CFG["rd_token"] else False
+                        if not ok:
+                            V2.close()
+                            reply_slot_busy(w, owner, path); return
+                        if STATE["vod_sec"] and not STATE["vod_sec"].closed:
+                            STATE["vod_sec"].close()
+                        STATE["vod_sec"] = V2
+                    else:
+                        had = False
+                        if STATE["vod_sec"] and not STATE["vod_sec"].closed:
+                            if STATE["vod_sec"].source != "real-debrid": had = True
+                            STATE["vod_sec"].close(); STATE["vod_sec"] = None
+                        if STATE["live"] and not getattr(STATE["live"], "owner_primary", True):
+                            STATE["live"].close(); STATE["live"] = None; had = True
+                        if STATE["dl"]:
+                            dl_job = STATE["dl"]; STATE["dl"] = None
+                            if await dl_stop_job(dl_job, "paused for secondary vod"): had = True
+                        if had:
+                            log("upstream closed: secondary vod", redact(path)); await asyncio.sleep(CFG["gap"])
+                        V2 = Vod(path, owner=owner, owner_primary=False); STATE["vod_sec"] = V2; V2.sp_attach()
+                        V2.source = "upstream"   # secondary prefers iBoostv when free
                 pc = PINCACHE.pop(path, None)
                 if pc and now() - pc[0] < PINCACHE_TTL and pc[2] and off < pc[2]:
                     V2.pins = list(pc[1]); V2.size = pc[2]; V2.ctype = pc[3]
@@ -1637,7 +1794,7 @@ async def serve_vod(path, headers, w, r=None):
         else: hdr = "HTTP/1.1 200 OK\r\n"
         w.write((hdr + "Content-Type: %s\r\nContent-Length: %d\r\nAccept-Ranges: bytes\r\nX-NF-Source: %s\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: X-NF-Source\r\nConnection: close\r\n\r\n" % (V.ctype, n, V.source)).encode())
         pos = off; quiet = now(); wait0 = None; nodetour = 0.0
-        while pos <= last and not V.closed:
+        while pos <= last and not V.closed and not getattr(V, "preempted", False):
             d = V.get(pos, min(BLK, last + 1 - pos)) if (V.ws <= pos < V.we or V.sp_has(pos)) else b""
             if d:
                 if wait0 is not None:
@@ -1660,13 +1817,13 @@ async def serve_vod(path, headers, w, r=None):
                     if r is not None and r.at_eof(): break
                     if V.pin_get(pos, 1) is not None or V.near(pos): continue
                     async with GATE:
-                        if STATE["vod"] is V and not V.closed and not V.near(pos) and V.pin_get(pos, 1) is None: await V.detour(pos, z)
+                        if STATE[state_key] is V and not V.closed and not V.near(pos) and V.pin_get(pos, 1) is None: await V.detour(pos, z)
                     if V.pin_get(pos, 1) is None: nodetour = now() + 5
                     continue
                 if V.sp_has(pos): continue   # 4.20.0
                 if newest() or (not V.feeding() and not V.detouring):   # 4.19.3: an unfed window is restarted by whichever client is waiting, not only the newest
                     async with GATE:
-                        if STATE["vod"] is V and (newest() or not V.feeding()) and not V.near(pos):
+                        if STATE[state_key] is V and not getattr(V, "preempted", False) and (newest() or not V.feeding()) and not V.near(pos):
                             pdiag("vod client at %.1f MB is newest again: move upstream" % (pos / MB)); await V.start(pos)
             if V.err or now() - quiet > CFG["client_stall"]: cs["why"] = "err" if V.err else "no data %ds" % CFG["client_stall"]; break
             ev = V.ev
@@ -1675,15 +1832,19 @@ async def serve_vod(path, headers, w, r=None):
     except (ConnectionError, asyncio.CancelledError, OSError) as e:
         cs["why"] = type(e).__name__
     finally:
-        V.clients -= 1; V.idle_since = now(); V.active.discard(myseq); V.cl.pop(myseq, None)
-        dur = now() - cs["t0"]
+        if cs is not None and V is not None:
+            V.clients -= 1; V.idle_since = now(); V.active.discard(myseq); V.cl.pop(myseq, None)
+            dur = now() - cs["t0"]
+        else:
+            if V is not None and myseq is not None: V.active.discard(myseq)
+            dur = 0; cs = {"off": 0, "sent": 0, "pin": 0, "starve": 0, "drain": 0, "why": "early"}
         if dur > 3 or cs["sent"] > MB:
             log("vod client %s off=%.1fMB served=%.1fMB (+%.1fMB probe copy) in %.1fs, longest wait %.1fs, longest send block %.1fs, ended: %s" % (redact(path), cs["off"] / MB, cs["sent"] / MB, cs["pin"] / MB, dur, cs["starve"], cs["drain"], cs["why"]))
 
 # ---------------------------------------------------------------- 4.12 profile backup
 BK_KEY = re.compile(r"^nf_[A-Za-z0-9_]{1,80}$")
 BK_FILE = re.compile(r"^profiles-\d{8}-\d{6}-\d{3}\.json$")
-CORS = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, PUT, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n"
+CORS = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, PUT, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-NF-Device\r\n"
 def bk_info(keys):
     """same rule as NickFlix backup.js bkInfo: how much real user data a key set holds"""
     try: pl = (json.loads(keys.get("nf_profiles") or "null") or {}).get("list") or []
@@ -1699,30 +1860,36 @@ def bk_info(keys):
     names = [str(p.get("name", ""))[:40] for p in pl if isinstance(p, dict)]
     return {"profiles": len(pl), "names": names, "score": content + 5 * max(0, len(pl) - 1), "default": len(pl) <= 1 and content == 0}
 BKC = {"t": 0.0, "v": {}}   # cached backup meta for /status (no disk reads per poll)
-def bk_read(name="latest.json"):
+def bk_dir_for(cli=None):
+    if not cli or cli["primary"] or not cli.get("dev"): return CFG["backup_dir"]
+    safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", cli["dev"])[:32] or "secondary"
+    return os.path.join(os.path.dirname(CFG["backup_dir"]), "profiles-" + safe)
+def bk_read(name="latest.json", bdir=None):
     try:
-        with open(os.path.join(CFG["backup_dir"], name), "r", encoding="utf-8") as f: return json.load(f)
+        with open(os.path.join(bdir or CFG["backup_dir"], name), "r", encoding="utf-8") as f: return json.load(f)
     except Exception: return None
 def bk_write_atomic(path, data):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f: f.write(data); f.flush(); os.fsync(f.fileno())
     os.replace(tmp, path)
-def bk_files():
-    try: return sorted(n for n in os.listdir(CFG["backup_dir"]) if BK_FILE.match(n))
+def bk_files(bdir=None):
+    try: return sorted(n for n in os.listdir(bdir or CFG["backup_dir"]) if BK_FILE.match(n))
     except Exception: return []
-def bk_rotate():
-    names = bk_files()
+def bk_rotate(bdir=None):
+    d = bdir or CFG["backup_dir"]
+    names = bk_files(d)
     keep = set(names[-CFG["backup_keep"]:])
     best, bs = None, -1
     for n in names:
-        m = (bk_read(n) or {}).get("meta") or {}
+        m = (bk_read(n, d) or {}).get("meta") or {}
         if not m.get("default") and m.get("score", 0) >= bs: best, bs = n, m.get("score", 0)
     if best: keep.add(best)
     for n in names:
         if n not in keep:
-            try: os.remove(os.path.join(CFG["backup_dir"], n))
+            try: os.remove(os.path.join(d, n))
             except Exception: pass
-def bk_put(body, force):
+def bk_put(body, force, bdir=None):
+    d = bdir or CFG["backup_dir"]
     try: data = json.loads(body.decode("utf-8"))
     except Exception: return 400, {"ok": False, "reason": "bad_json"}
     keys = data.get("keys") if isinstance(data, dict) else None
@@ -1730,7 +1897,7 @@ def bk_put(body, force):
     keys = {k: v for k, v in keys.items() if isinstance(k, str) and BK_KEY.match(k) and isinstance(v, str) and k != "nf_account"}
     info = bk_info(keys)
     h = hashlib.sha256(json.dumps(keys, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
-    latest = bk_read(); lm = (latest or {}).get("meta") or {}
+    latest = bk_read("latest.json", d); lm = (latest or {}).get("meta") or {}
     if latest and lm.get("hash") == h: return 200, {"ok": True, "unchanged": True, "meta": lm}
     if latest and not lm.get("default"):
         if info["default"] or data.get("default") is True and lm.get("score", 0) > 0:
@@ -1745,36 +1912,39 @@ def bk_put(body, force):
     if isinstance(tf, dict):   # the TV's own second copy (shared storage), as the app reported it
         meta["tvfile"] = {k: (str(tf.get(k))[:200] if k in ("path", "err") else tf.get(k)) for k in ("ok", "ts", "path", "err", "api") if k in tf}
     doc = json.dumps({"v": 1, "meta": meta, "keys": keys}, separators=(",", ":"))
-    os.makedirs(CFG["backup_dir"], exist_ok=True)
-    bk_write_atomic(os.path.join(CFG["backup_dir"], name), doc)
-    bk_write_atomic(os.path.join(CFG["backup_dir"], "latest.json"), doc)
-    bk_rotate()
+    os.makedirs(d, exist_ok=True)
+    bk_write_atomic(os.path.join(d, name), doc)
+    bk_write_atomic(os.path.join(d, "latest.json"), doc)
+    bk_rotate(d)
     log("backup stored", name, "profiles=%d score=%d default=%s" % (info["profiles"], info["score"], info["default"]))
     return 200, {"ok": True, "meta": meta}
-def reply(w, code, obj=None, raw=None):
+def reply(w, code, obj=None, raw=None, extra_hdr=""):
     body = raw if raw is not None else json.dumps(obj).encode()
-    txt = {200: "OK", 204: "No Content", 400: "Bad Request", 404: "Not Found", 409: "Conflict", 413: "Payload Too Large", 500: "Internal Server Error"}.get(code, "OK")
-    w.write(("HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n%sCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (code, txt, CORS, len(body))).encode() + body)
+    txt = {200: "OK", 204: "No Content", 400: "Bad Request", 404: "Not Found", 409: "Conflict", 413: "Payload Too Large", 500: "Internal Server Error", 503: "Service Unavailable"}.get(code, "OK")
+    w.write(("HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n%s%sCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (code, txt, CORS, extra_hdr, len(body))).encode() + body)
 async def serve_backup(meth, target, headers, r, w):
     u = urllib.parse.urlsplit(target); q = urllib.parse.parse_qs(u.query)
     if meth == "OPTIONS": w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
+    cli = client_info(w, headers, u.query); bdir = bk_dir_for(cli)
     if u.path == "/backup/profiles/list" and meth == "GET":
-        lst = await asyncio.get_event_loop().run_in_executor(None, lambda: [dict((bk_read(n) or {}).get("meta") or {}, file=n) for n in bk_files()])
-        return reply(w, 200, {"ok": True, "dir": CFG["backup_dir"], "files": lst})
+        lst = await asyncio.get_event_loop().run_in_executor(None, lambda: [dict((bk_read(n, bdir) or {}).get("meta") or {}, file=n) for n in bk_files(bdir)])
+        return reply(w, 200, {"ok": True, "dir": bdir, "files": lst})
     if u.path != "/backup/profiles": return reply(w, 404, {"ok": False})
     if meth == "GET":
         f = (q.get("file") or ["latest.json"])[0]
         if f != "latest.json" and not BK_FILE.match(f): return reply(w, 404, {"ok": False})
         try:
             def rd():
-                with open(os.path.join(CFG["backup_dir"], f), "rb") as fh: return fh.read()
+                with open(os.path.join(bdir, f), "rb") as fh: return fh.read()
             return reply(w, 200, raw=await asyncio.get_event_loop().run_in_executor(None, rd))
         except FileNotFoundError: return reply(w, 404, {"ok": False, "reason": "none"})
     if meth in ("PUT", "POST"):
         n = int(headers.get("content-length") or 0)
         if n <= 0 or n > CFG["backup_max"]: return reply(w, 413 if n > 0 else 400, {"ok": False, "reason": "size"})
         body = await asyncio.wait_for(r.readexactly(n), 30)
-        try: code, obj = await asyncio.get_event_loop().run_in_executor(None, bk_put, body, (q.get("force") or ["0"])[0] == "1"); BKC["t"] = 0
+        try:
+            code, obj = await asyncio.get_event_loop().run_in_executor(None, bk_put, body, (q.get("force") or ["0"])[0] == "1", bdir)
+            if cli["primary"]: BKC["t"] = 0
         except Exception as e:
             log("backup error:", type(e).__name__, e); code, obj = 500, {"ok": False, "reason": "server"}
         return reply(w, code, obj)
@@ -1991,7 +2161,7 @@ def chk_save():
         with open(tmp, "w", encoding="utf-8") as f: json.dump(d, f, separators=(",", ":"))
         os.replace(tmp, CHKF)
     except Exception as e: log("chk: could not save", err(e))
-def chk_busy(quiet): return bool(STATE["live"] or STATE["vod"] or STATE["dl"] or dl_has_pending()) or now() - ACT["t"] < quiet
+def chk_busy(quiet): return bool(STATE["live"] or STATE["vod"] or (STATE["vod_sec"] and STATE["vod_sec"].source != "real-debrid") or STATE["dl"] or dl_has_pending()) or now() - ACT["t"] < quiet
 def chk_summary():
     return {"state": CHK["state"], "note": CHK["note"], "ids": len(CHK["ids"]), "dead": len(CHK["dead"]), "checked": len(CHK["ok"]) + len(CHK["dead"]), "done": CHK["done"], "todo": CHK["todo"], "acct": CHK["acct"] is not None, "probes": CHK["probes"], "last_change": CHK["ts"], "full_scan": CHK["full"]}
 async def chk_probe(sid):
@@ -3414,6 +3584,36 @@ async def handle(r, w):
                 if "stall" in body or "error" in body: log("tv-diag:", body[:200])
                 return reply(w, 200, {"ok": True})
             return reply(w, 200, {"ok": True, "events": DIAG[-300:]})
+        if path == "/slot/sim":   # 4.27.0: safe test hook to simulate primary holding the slot without opening a real upstream (auto-expires <= 60s)
+            if meth == "OPTIONS": w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
+            qp = urllib.parse.parse_qs(urllib.parse.urlsplit(target).query)
+            busy = (qp.get("busy") or ["0"])[0] in ("1", "true", "on")
+            ttl = max(1.0, min(60.0, float((qp.get("ttl") or ["30"])[0]))) if busy else 0.0
+            SLOT["sim_busy_until"] = (now() + ttl) if busy else 0.0
+            preempted = False
+            if busy and (qp.get("preempt") or ["1"])[0] != "0":
+                async with GATE:
+                    if STATE["live"] and not getattr(STATE["live"], "owner_primary", True):
+                        L = STATE["live"]; slot_mark_deny(L.owner, L.key); slot_mark_handoff(L.owner, "unavailable", L.key, SLOT_MSG)
+                        L.close(); STATE["live"] = None; preempted = True
+                    if STATE["vod_sec"] and not STATE["vod_sec"].closed and STATE["vod_sec"].source != "real-debrid":
+                        VS = STATE["vod_sec"]; VS.preempt_upstream(); preempted = True
+                        asyncio.ensure_future(VS.handoff_to_rd())
+            return reply(w, 200, {"ok": True, "sim_busy": busy, "ttl": ttl, "preempted": preempted, "slot_busy": primary_slot_busy()})
+        if path == "/slot":   # 4.27.0: multi-TV slot arbitration status & handoff poll/ack
+            if meth == "OPTIONS": w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
+            q_s = urllib.parse.urlsplit(target).query; cli = client_info(w, headers, q_s); qp = urllib.parse.parse_qs(q_s)
+            if "ack" in qp:
+                try:
+                    aseq = int(qp["ack"][0])
+                    ho0 = SLOT["handoffs"].get(cli["id"])
+                    if ho0 and ho0.get("seq", 0) <= aseq: SLOT["handoffs"].pop(cli["id"], None)
+                except ValueError: pass
+            ho = SLOT["handoffs"].get(cli["id"])
+            if ho and now() - ho.get("at", 0) > 60: ho = None
+            dn = SLOT["denies"].get(cli["id"])
+            if dn and now() - dn.get("at", 0) > 30: dn = None
+            return reply(w, 200, {"ok": True, "device": cli["id"], "primary": cli["primary"], "slot_busy": primary_slot_busy(), "slot_owner": slot_owner_name(), "handoff": ho, "denied": dn})
         if path == "/live/ts":   # 4.26.0 live time-shift control: cmd=pause|resume|live|status|config
             return reply(w, 200, live_ts_cmd(urllib.parse.parse_qs(urllib.parse.urlsplit(target).query)))
         if path == "/vod/hold":   # 4.20.0: the TV app waits for a cushion (outage / reserve build): keep the title open and filling for up to 120 s per call
@@ -3441,8 +3641,10 @@ async def handle(r, w):
         if meth not in ("GET", "HEAD") or not CFG["upstream"] or not re.match(r"^/(live|movie|series)/[^/]+/[^/]+/[\w.-]+$", path):
             w.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
         ACT["t"] = now()   # 4.19.4: any TV stream request stops the channel checker at once
-        if path.startswith("/live/"): await serve_live(path, w, urllib.parse.urlsplit(target).query)
-        else: await serve_vod(path, headers, w, r)
+        q_str = urllib.parse.urlsplit(target).query
+        cli = client_info(w, headers, q_str)
+        if path.startswith("/live/"): await serve_live(path, w, q_str, cli=cli)
+        else: await serve_vod(path, headers, w, r, cli=cli)
     except Exception as e:
         if CFG["log"] == "debug": log("handler error:", e)
     finally:
@@ -3503,6 +3705,9 @@ def status():
         BKC["v"] = {"version": "4.12", "copies": len(bk_files()), "latest_ts": lm.get("ts"), "latest_profiles": lm.get("profiles"), "latest_default": lm.get("default")}; BKC["t"] = now()
     s["backup"] = BKC["v"]
     s["version"] = VERSION; s["rss_mb"] = rss_mb()
+    VS = STATE["vod_sec"]
+    s["arbitration"] = {"primary_clients": list(CFG["primary_clients"]), "slot_busy": primary_slot_busy(), "slot_owner": slot_owner_name(), "handoffs": SLOT["handoff_count"], "denies": SLOT["deny_count"],
+                        "secondary_vod": ({"stream": redact(VS.path), "owner": VS.owner, "source": VS.source, "clients": VS.clients} if (VS and not VS.closed) else None)}
     try: s["chk"] = chk_summary()
     except Exception: pass
     try: s["subs"] = {"enabled": bool(subs_key()), "downloads": SUBS["downloads"], "remaining": SUBS["remaining"]}
@@ -3573,10 +3778,10 @@ async def reaper():
             nb = sum(1 for o in gc.get_objects() if type(o) is Blocks)
             log("idle: RAM %s -> %s MB (block stores alive: %d)" % (r0, rss_mb(), nb))
         if len(last) > 8: last = {k: v for k, v in last.items() if k in (id(STATE["live"]), id(STATE["vod"]))}
-        for k in ("live", "vod"):
+        for k in ("live", "vod", "vod_sec"):
             X = STATE[k]
-            if k == "vod" and X and X.caching_on_pause(): continue   # 4.23.0: always-cache-on-pause keeps banking VOD spool to NAS disk
-            if X and X.clients <= 0 and now() - X.idle_since > (CFG["vod_idle"] if k == "vod" else CFG["idle"]) and now() > getattr(X, "hold_until", 0) and not (k == "live" and getattr(X, "paused", False) and now() < getattr(X, "pause_hold_until", 0)):   # 4.20.0: /vod/hold keeps a title filling while the TV waits
+            if k in ("vod", "vod_sec") and X and X.caching_on_pause(): continue   # 4.23.0: always-cache-on-pause keeps banking VOD spool to NAS disk
+            if X and X.clients <= 0 and now() - X.idle_since > (CFG["vod_idle"] if k in ("vod", "vod_sec") else CFG["idle"]) and now() > getattr(X, "hold_until", 0) and not (k == "live" and getattr(X, "paused", False) and now() < getattr(X, "pause_hold_until", 0)):   # 4.20.0: /vod/hold keeps a title filling while the TV waits
                 async with GATE:
                     if STATE[k] is X and X.clients <= 0:
                         X.close(); STATE[k] = None; pdiag(k, "idle %ds, upstream closed" % (CFG["vod_idle"] if k == "vod" else CFG["idle"]))

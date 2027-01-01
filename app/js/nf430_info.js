@@ -195,7 +195,7 @@ function n430ExtractReviews(rawText, out) {
     paras.forEach(function (p) {
       if (revs.length >= 12) return;
       if (/^(?:The film |It )?(?:was released|had its world premiere|grossed|earned|opened at number)/i.test(p) && !/review|critic|Rotten Tomatoes|Metacritic|stars|praised|wrote|called/i.test(p)) return;
-      var chunks = p.split(/(?<=[.!?]["\u201d]?)\s+(?=[A-Z][a-zA-Z.'-]+\s+[A-Z][a-zA-Z.'-]+\s+(?:of|from|at|writing for|gave|called|praised|wrote|described|said|noted|hailed|rated)|(?:The\s+)?[A-Z][A-Za-z0-9&'\s-]{2,26}'s\s+[A-Z][a-zA-Z.'-]+\s+[A-Z])/);
+      var chunks = p.replace(/([.!?]["\u201d]?)\s+(?=[A-Z][a-zA-Z.'-]+\s+[A-Z][a-zA-Z.'-]+\s+(?:of|from|at|writing for|gave|called|praised|wrote|described|said|noted|hailed|rated)|(?:The\s+)?[A-Z][A-Za-z0-9&'\s-]{2,26}'s\s+[A-Z][a-zA-Z.'-]+\s+[A-Z])/g, "$1\u0000").split("\u0000");
       if (chunks.length > 1) {
         chunks.forEach(function (ch) {
           if (revs.length >= 12 || ch.length < 45) return;
