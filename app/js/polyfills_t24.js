@@ -429,4 +429,97 @@
       } catch (e4) { _t24Diag("state-err " + e4); }
     }, 12000);
   } catch (e) {}
+
+  /* 4.37.2: measure Jake TV download speed from the home proxy spool, independent of AVPlay. */
+  try {
+    setTimeout(function () {
+      try {
+        if (typeof P !== "undefined" && P && P.open) { _t24Diag("t24-speed skip playback-open"); return; }
+        if (typeof base !== "function" || typeof cred !== "function" || typeof pxHost !== "function") { _t24Diag("t24-speed skip no-url"); return; }
+        var host = pxHost();
+        if (!host) { _t24Diag("t24-speed skip no-proxy"); return; }
+        var url = host + "/series/" + cred() + "/2114203.mkv?nfdev=jake";
+        var x = new XMLHttpRequest();
+        x.open("GET", url, true);
+        try { x.responseType = "arraybuffer"; } catch (eR) {}
+        x.setRequestHeader("Range", "bytes=0-20971519");
+        var t0 = Date.now();
+        x.onload = function () {
+          var dt = Math.max(1, Date.now() - t0);
+          var n = 0;
+          try { n = x.response && x.response.byteLength ? x.response.byteLength : (x.responseText ? x.responseText.length : 0); } catch (eN) {}
+          var mbps = (n / 1048576) / (dt / 1000);
+          _t24Diag("t24-speed status=" + x.status + " bytes=" + n + " ms=" + dt + " MBps=" + mbps.toFixed(2));
+        };
+        x.onerror = function () { _t24Diag("t24-speed error"); };
+        x.ontimeout = function () { _t24Diag("t24-speed timeout"); };
+        try { x.timeout = 60000; } catch (eT) {}
+        x.send();
+      } catch (eS) { _t24Diag("t24-speed ex " + eS); }
+    }, 18000);
+  } catch (eSp) {}
+
+  /* 4.37.2: report text overflow and overlapping text boxes on the current screen. */
+  try {
+    var scanN = 0;
+    var scan = function () {
+      scanN++;
+      try {
+        function hidden(el) {
+          while (el && el !== document.body) {
+            var s = G.getComputedStyle ? getComputedStyle(el) : el.style;
+            if (s && (s.display === "none" || s.visibility === "hidden")) return true;
+            el = el.parentNode;
+          }
+          return false;
+        }
+        var nodes = [], all = document.body.getElementsByTagName("*"), i, j;
+        for (i = 0; i < all.length; i++) {
+          var el = all[i], txt = "", c;
+          for (c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 3) txt += c.nodeValue;
+          txt = txt.replace(/\s+/g, " ").replace(/^ | $/g, "");
+          if (!txt || hidden(el)) continue;
+          var r = el.getBoundingClientRect();
+          if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > 1080) continue;
+          nodes.push({ el: el, txt: txt.slice(0, 28), r: r });
+        }
+        var ov = [], hits = [];
+        for (i = 0; i < nodes.length; i++) {
+          var n = nodes[i];
+          if (n.el.scrollWidth > n.el.clientWidth + 3 || n.el.scrollHeight > n.el.clientHeight + 4) {
+            var cs = getComputedStyle(n.el);
+            ov.push(n.txt + " sw" + n.el.scrollWidth + "/cw" + n.el.clientWidth + " sh" + n.el.scrollHeight + "/ch" + n.el.clientHeight + " clamp" + (cs.webkitLineClamp || cs.getPropertyValue("-webkit-line-clamp") || "-"));
+          }
+        }
+        for (i = 0; i < nodes.length; i++) for (j = i + 1; j < nodes.length; j++) {
+          var a = nodes[i], b = nodes[j];
+          if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+          var x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+          var y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+          if (x > 6 && y > 6) hits.push(a.txt + " <> " + b.txt + " " + Math.round(x) + "x" + Math.round(y));
+        }
+        var view = (typeof V !== "undefined" && V && V.view) ? V.view : "?";
+        _t24Diag("t24-ui view=" + view + " texts=" + nodes.length + " overflow=" + ov.length + " hits=" + hits.length + " | " + ov.slice(0, 4).join(" ; ") + " || " + hits.slice(0, 5).join(" ; "));
+      } catch (eU) { _t24Diag("t24-ui err " + eU); }
+      if (scanN < 40) setTimeout(scan, 8000);
+    };
+    setTimeout(scan, 16000);
+  } catch (eSc) {}
+
+
+  try {
+    var lastClock = -1, playSeen = 0;
+    setInterval(function () {
+      try {
+        if (typeof P === "undefined" || !P || !P.open) { lastClock = -1; return; }
+        var st = "", t = 0;
+        try { if (P.useAV && G.webapis && webapis.avplay) { st = webapis.avplay.getState(); t = webapis.avplay.getCurrentTime() || 0; } } catch (e1) { st = "err"; }
+        playSeen++;
+        if (playSeen % 4 === 1 || t !== lastClock) {
+          _t24Diag("t24-clock t=" + Math.round(t/1000) + "s state=" + st + " started=" + !!P.started + " vod=" + !!P.vod + " " + String(P.title || "").slice(0, 36));
+        }
+        lastClock = t;
+      } catch (e2) {}
+    }, 2000);
+  } catch (e3) {}
 })(typeof window !== "undefined" ? window : this);

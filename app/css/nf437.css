@@ -33,3 +33,12 @@ html.nf-lowpower *, html.nf-lowpower *::before, html.nf-lowpower *::after {
   animation: none !important;
   -webkit-animation: none !important;
 }
+
+/* 4.37.2 Tizen 2.4: keep clamped text from painting over the next line if line-clamp is ignored.
+   Heights match the existing clamp line counts, so the layout stays the same when clamp works. */
+html.nf-lowpower #hero-plot{max-height:118px;overflow:hidden}
+html.nf-lowpower .name{max-height:58px;overflow:hidden}
+html.nf-lowpower .d-plot{max-height:244px;overflow:hidden}
+html.nf-lowpower .d-cast{max-height:68px;overflow:hidden}
+html.nf-lowpower #lg .lg-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.nf-lowpower #lg .nf430-ctitle{overflow:hidden;max-height:60px}
