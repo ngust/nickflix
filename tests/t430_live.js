@@ -393,7 +393,10 @@ test("Feed load: remote success caches; offline falls back to cache, then bundle
 test("Feed events merge with built-in calendar / ESPN without duplicates and land in the right tabs", () => {
   const espnWC = { t: "event", k: "sport", lg: "NHL", lgName: "NHL", ic: "x", id: "e4_wc", title: "NHL Winter Classic", start: Date.UTC(2026, 11, 31, 18, 0, 0), state: "pre", nets: ["ESPN"], sig: 70 };
   const { sb } = makeSandbox({ now: DEC27_2026, channels: MOCK_CHANNELS, catsById: MOCK_CATS, ev4Items: [espnWC] });
-  sb.nf430FeedUse(FEED, "remote");
+  // The Jan 1, 2027 feed pruned the finished Winter Classic; keep it as a test-only fixture for the merge check.
+  const mergeFeed = Object.assign({}, FEED, { events: FEED.events.slice() });
+  if (!mergeFeed.events.some((e) => e.id === "nhl-winter-classic-2027")) mergeFeed.events.push({"id": "nhl-winter-classic-2027", "title": "NHL Winter Classic: Colorado Avalanche at Utah Mammoth", "subtitle": "Outdoor game \u00b7 Rice-Eccles Stadium, Salt Lake City", "category": "sports", "badge": "\ud83c\udfd2 NHL", "start_iso": "2026-12-31T18:00:00-05:00", "end_iso": "2026-12-31T21:00:00-05:00", "channels": ["TNT", "SN"], "major": true});
+  sb.nf430FeedUse(mergeFeed, "remote");
   const all = sb.nf430AllEvents(DEC27_2026);
   const wc = all.filter((e) => /winter classic/i.test(e.title));
   assert.strictEqual(wc.length, 1, "Winter Classic must appear once");

@@ -7,6 +7,39 @@ const assert = require("assert");
 const REPO = path.resolve(__dirname, "..");
 const SRC = fs.readFileSync(path.join(REPO, "app/js/nf430_live.js"), "utf8");
 const FEED = JSON.parse(fs.readFileSync(path.join(REPO, "data/major_events.json"), "utf8"));
+// The Jan 1, 2027 feed pruned the finished Dec 28 World Juniors games; add them back as test-only fixtures.
+[
+  {
+    "id": "wjc-2027-svk-usa",
+    "title": "World Juniors: Slovakia vs United States",
+    "subtitle": "2027 IIHF World Junior Championship \u00b7 Red Deer",
+    "category": "olympics",
+    "badge": "\ud83c\udfd2 World Juniors",
+    "start_iso": "2026-12-28T15:30:00-05:00",
+    "end_iso": "2026-12-28T18:00:00-05:00",
+    "channels": [
+      "TSN",
+      "RDS",
+      "NHL NETWORK"
+    ],
+    "major": false
+  },
+  {
+    "id": "wjc-2027-can-lat",
+    "title": "World Juniors: Canada vs Latvia",
+    "subtitle": "2027 IIHF World Junior Championship \u00b7 Rogers Place, Edmonton",
+    "category": "olympics",
+    "badge": "\ud83c\udfd2 World Juniors",
+    "start_iso": "2026-12-28T18:00:00-05:00",
+    "end_iso": "2026-12-28T20:30:00-05:00",
+    "channels": [
+      "TSN",
+      "RDS",
+      "NHL NETWORK"
+    ],
+    "major": true
+  }
+].forEach((e) => { if (!FEED.events.some((x) => x.id === e.id)) FEED.events.push(e); });
 
 function fakeEl(tag, cls, txt) {
   return {
