@@ -233,3 +233,101 @@ if (typeof n436Reason === "function") {
     return _n436Reason437.apply(this, arguments);
   };
 }
+
+/* ---------- 4.37.1: Jake's TV - profile "Jake" with Kids content ON, auto-selected ---------- */
+function nf437JakeProfile() {
+  if (!window.NF_TIZEN24_BUILD) return;
+  try {
+    if (typeof profiles === "undefined" || !profiles || !profiles.list) return;
+    var jake = null, i;
+    for (i = 0; i < profiles.list.length; i++) if (/^jake$/i.test(profiles.list[i].name)) { jake = profiles.list[i]; break; }
+    if (!jake && typeof createProfile === "function") jake = createProfile("Jake", 2);
+    if (!jake) return;
+    var changed = false;
+    var whoOpen = false;
+    try { whoOpen = typeof WH !== "undefined" && OV.stack.indexOf(WH) >= 0 && !WH.manage; } catch (eW) {}
+    if (!PF || PF.id !== jake.id || whoOpen) {
+      if (typeof chooseProfile === "function" && typeof WH !== "undefined") chooseProfile(jake.id);
+      else if (typeof loadProfile === "function") loadProfile(jake.id);
+      changed = true;
+      try { $("nav-av").src = avatarSrc(PF.av); $("nav-name").textContent = PF.name; } catch (e0) {}
+    }
+    if (PD && PD.st && PD.st.kids !== true) {
+      PD.st.kids = true; changed = true;
+      try { savePD(true); } catch (e1) {}
+    }
+    if (profiles.last !== jake.id) { profiles.last = jake.id; saveProfiles(); }
+    if (changed) {
+      try { if (typeof startMain === "function" && typeof booted !== "undefined" && booted && !(typeof P !== "undefined" && P.open)) startMain(); } catch (e2) {}
+      try { if (window._t24Diag) _t24Diag("jake-profile active=" + (PF && PF.name) + " kids=" + !!(PD && PD.st && PD.st.kids) + " list=" + profiles.list.map(function (p) { return p.name; }).join("/")); } catch (e3) {}
+    }
+  } catch (e) {}
+}
+if (window.NF_TIZEN24_BUILD) {
+  nf437JakeProfile();
+  /* the NAS/TV-file auto-restore can reload the page shortly after boot; keep checking for a while */
+  var _jk = 0, _jkT = setInterval(function () { nf437JakeProfile(); if (++_jk >= 20) clearInterval(_jkT); }, 1500);
+}
+
+/* 4.37.1: Jake's TV (Tizen 2.4) - start VOD sooner. The proxy path raised the start buffer to 24 s (resume 32 s),
+   which made shows slow to start on the old TV. Use a small start cushion there; the proxy keeps reading ahead on disk. */
+if (window.NF_TIZEN24_BUILD && typeof pbBufFor === "function") {
+  var pbBufFor4371 = pbBufFor;
+  pbBufFor = function (live) {
+    var o = pbBufFor4371(live);
+    if (!live) { o.play = Math.min(o.play, 6); o.resume = Math.min(o.resume, 8); o.to = Math.min(o.to, 20); }
+    return o;
+  };
+}
+
+/* 4.37.1: Jake's TV - fewer DOM nodes and less work per key.
+   Row windows keep 1 card before / 2 after the visible ones (was 3 / 5), and only rows r-1..r+2 stay rendered (was r-2..r+3).
+   Same layout: the extra cards were off-screen. */
+if (window.NF_TIZEN24_BUILD && typeof renderWindow === "function") {
+  renderWindow = function (row) {
+    var K = row.K, n = row.items.length;
+    if (row.kind === "t" || row.kind === "e") row.off = Math.min(row.off, Math.max(0, n - K.vis));
+    var lo = Math.max(0, row.off - 1), hi = Math.min(n - 1, row.off + K.vis + 2), k;
+    for (k in row.rendered) { k = +k; if (k < lo || k > hi) { var e = row.rendered[k]; if (e.parentNode) e.parentNode.removeChild(e); delete row.rendered[k]; } }
+    var frag = document.createDocumentFragment();
+    for (k = lo; k <= hi; k++) if (!row.rendered[k]) { var c = anyCard(row, row.items[k], k); row.rendered[k] = c; frag.appendChild(c); }
+    row.track.appendChild(frag);
+    row.lo = lo; row.hi = hi;
+    row.track.style.transform = "translateX(" + (-row.off * K.pitch) + "px)";
+  };
+}
+if (window.NF_TIZEN24_BUILD && typeof ensureRows === "function") {
+  var ensureRows4371 = ensureRows;
+  ensureRows = function () {
+    var rows = V.rows, r = V.r, i;
+    for (i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if ((i < r - 1 || i > r + 2) && row.hi >= row.lo) clearRow(row);
+    }
+    return ensureRows4371.apply(this, arguments);
+  };
+}
+/* hero backdrop: load after focus settles so a big image decode does not delay the key */
+if (window.NF_TIZEN24_BUILD && typeof setHeroBg === "function") {
+  var setHeroBg4371 = setHeroBg, heroBgT = null, heroBgWant = null;
+  setHeroBg = function (src) {
+    heroBgWant = src;
+    clearTimeout(heroBgT);
+    heroBgT = setTimeout(function () { heroBgT = null; try { setHeroBg4371(heroBgWant); } catch (e) {} }, 220);
+  };
+}
+
+/* 4.37.1: report which rows are on screen, so the TV can confirm Jake curation without the camera */
+if (window.NF_TIZEN24_BUILD) {
+  var _jrN = 0;
+  var _jrT = setInterval(function () {
+    _jrN++;
+    try {
+      if (window._t24Diag && typeof V !== "undefined" && V.rows) {
+        var names = V.rows.slice(0, 8).map(function (r) { return (r.spec && r.spec.title) || "?"; }).join(" | ");
+        _t24Diag("jake-rows view=" + V.view + " n=" + V.rows.length + " prof=" + ((typeof PF !== "undefined" && PF && PF.name) || "?") + " " + names);
+      }
+    } catch (e) {}
+    if (_jrN >= 8) clearInterval(_jrT);
+  }, 6000);
+}

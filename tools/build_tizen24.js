@@ -38,7 +38,9 @@ function walk(dir, rel = "") {
 }
 
 function transformCss(css, filename) {
-  let s = css;
+  // 4.37.1: never rewrite inside comments (4.37.0 ate the end of a comment in nf430_live.css)
+  const comments = [];
+  let s = css.replace(/\/\*[\s\S]*?\*\//g, (c) => { comments.push(c); return "/*__C" + (comments.length - 1) + "__*/"; });
   // 1. Replace CSS custom property var(--...) in keyframes with 0px fallback
   s = s.replace(/var\(--[^)]+\)/g, "0px");
 
@@ -89,9 +91,39 @@ function transformCss(css, filename) {
     return selRaw + "{" + newBody.replace(/;;+/g, ";") + "}";
   });
 
+  // 5. 4.37.1: Tizen 2.4 WebKit (r152340) only knows the 2012 flexbox syntax with -webkit- prefixes.
+  //    Emit the prefixed declaration right before each standard one (standard kept for newer engines).
+  const FLEXPROPS = ["flex-direction", "flex-wrap", "flex-flow", "flex-grow", "flex-shrink", "flex-basis", "flex",
+    "align-items", "align-self", "align-content", "justify-content", "order"];
+  s = s.replace(/([^{}]+)\{([^{}]*)\}/g, (match, sel, body) => {
+    const decls = body.split(";");
+    const out = [];
+    for (let d of decls) {
+      const m = d.match(/^(\s*)([-\w]+)\s*:\s*([\s\S]*)$/);
+      if (!m) { out.push(d); continue; }
+      const ws = m[1], prop = m[2].toLowerCase(), val = m[3].trim();
+      if (prop === "display" && (val === "flex" || val === "inline-flex")) {
+        out.push(ws + "display:-webkit-" + val);
+      } else if (FLEXPROPS.indexOf(prop) >= 0) {
+        out.push(ws + "-webkit-" + prop + ":" + val);
+      } else if (prop === "inset") {
+        const p = val.split(/\s+/);
+        const t = p[0], r = p[1] || p[0], bt = p[2] || p[0], l = p[3] || r;
+        out.push(ws + "top:" + t + ";right:" + r + ";bottom:" + bt + ";left:" + l);
+        continue;
+      }
+      out.push(d);
+    }
+    return sel + "{" + out.join(";") + "}";
+  });
+
   if (extraRules.length) {
     s += "\n/* Tizen 2.4 flex-gap margin fallbacks */\n" + extraRules.join("\n") + "\n";
   }
+  // 6. 4.37.1: the gap fallback "#tabs>*+*{margin-left:10px}" outranks ".ptab{margin-left:auto}",
+  //    which pulled the profile chip left, away from the clock. Restore the auto margin.
+  s += "\n/* 4.37.1 Tizen 2.4: keep the profile chip right-aligned next to the clock */\n#tabs>.ptab{margin-left:auto}\n";
+  s = s.replace(/\/\*__C(\d+)__\*\//g, (_, i) => comments[+i]);
   return s;
 }
 

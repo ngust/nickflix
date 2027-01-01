@@ -20,3 +20,16 @@ html.nf-lowpower .splash-bar div {
   animation: none !important;
   width: 60% !important;
 }
+
+/* 4.37.1 low-power: drop expensive paint effects on Tizen < 3 */
+html.nf-lowpower * { filter: none !important; -webkit-filter: none !important; text-shadow: none !important; }
+html.nf-lowpower * { box-shadow: none !important; }
+html.nf-lowpower #hero-bg, html.nf-lowpower .d-bg, html.nf-lowpower .hero-shade { transition: none !important; }
+
+/* 4.37.1 low-power: no transitions or animations at all on Tizen < 3 */
+html.nf-lowpower *, html.nf-lowpower *::before, html.nf-lowpower *::after {
+  transition: none !important;
+  -webkit-transition: none !important;
+  animation: none !important;
+  -webkit-animation: none !important;
+}

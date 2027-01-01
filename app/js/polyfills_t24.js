@@ -266,12 +266,140 @@
     };
   }
 
+
+  /* 4.37.1: tag every request to the home proxy with nfdev=jake BEFORE any app script runs.
+     backup.js restores profiles at load time, before nf437.js could add the tag, so an untagged
+     GET /backup/profiles returned the main TV's Nick/Celia backup. */
+  try {
+    var _xo = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      try {
+        var u = String(url);
+        if (/^https?:\/\/[^\/]+:8765\/(backup|slot|live|movie|series|vod|dl|chk)(\b|\/|\?|$)/.test(u) && !/[?&]nfdev=/.test(u)) {
+          var args = Array.prototype.slice.call(arguments);
+          args[1] = u + (u.indexOf("?") >= 0 ? "&" : "?") + "nfdev=jake";
+          return _xo.apply(this, args);
+        }
+      } catch (e0) {}
+      return _xo.apply(this, arguments);
+    };
+  } catch (e1) {}
+
+
+  /* 4.37.1 perf (Tizen 2.4 only): debounce poster/backdrop loads while the user is pressing keys,
+     so image decoding does not stall focus movement. Images are held briefly and released once
+     no key has arrived for 140 ms (or after 700 ms at most). Layout is unchanged. */
+  try {
+    var proto = G.HTMLImageElement && G.HTMLImageElement.prototype;
+    var desc = proto && G.Object.getOwnPropertyDescriptor && Object.getOwnPropertyDescriptor(proto, "src");
+    if (desc && desc.set && desc.get) {
+      var Q = [], lastKey = 0, timer = null, firstHold = 0, held = 0, released = 0;
+      var now = function () { return Date.now(); };
+      var flush = function () {
+        timer = null;
+        var t = now();
+        if (t - lastKey < 140 && t - firstHold < 700) { timer = setTimeout(flush, 60); return; }
+        var batch = Q; Q = [];
+        for (var i = 0; i < batch.length; i++) {
+          var im = batch[i];
+          try { if (im._nfWant && im._nfWant !== desc.get.call(im) && im.parentNode) { desc.set.call(im, im._nfWant); released++; } } catch (e) {}
+          im._nfPend = false;
+        }
+      };
+      G.addEventListener("keydown", function () { lastKey = now(); }, true);
+      Object.defineProperty(proto, "src", {
+        configurable: true, enumerable: desc.enumerable,
+        get: function () { return this._nfPend && this._nfWant ? this._nfWant : desc.get.call(this); },
+        set: function (v) {
+          var id = this.id || "";
+          var t = now();
+          // only delay while keys are being pressed; logos/avatars and immediate loads pass through
+          if (t - lastKey < 140 && id !== "nav-av" && /^https?:/i.test(String(v))) {
+            this._nfWant = String(v);
+            if (!this._nfPend) { this._nfPend = true; Q.push(this); held++; }
+            if (!Q.length) Q.push(this);
+            if (timer === null) { firstHold = t; timer = setTimeout(flush, 60); }
+            return;
+          }
+          this._nfPend = false; this._nfWant = null;
+          return desc.set.call(this, v);
+        }
+      });
+      G.NF_T24_IMGQ = function () { return { held: held, released: released, queued: Q.length }; };
+    }
+  } catch (eImg) {}
+
+  /* 4.37.1: key latency. Per key: handler time (sync keydown dispatch, measured at the end of the event via setTimeout 0)
+     and key-to-paint (until the frame after). Reports avg/max of the last 10 keys plus the slowest handler to /diag. */
+  try {
+    var KL = { n: 0, hs: [], ps: [], slow: "", slowMs: 0, t0: 0, h: -1, p: -1, pend: 0 };
+    G.NF_T24_KEYS = KL;
+    var nowMs = function () { return (G.performance && performance.now) ? performance.now() : Date.now(); };
+    var report = function () {
+      if (KL.hs.length < 10) return;
+      var ah = 0, mh = 0, ap = 0, mp = 0, i;
+      for (i = 0; i < KL.hs.length; i++) { ah += KL.hs[i]; if (KL.hs[i] > mh) mh = KL.hs[i]; }
+      for (i = 0; i < KL.ps.length; i++) { ap += KL.ps[i]; if (KL.ps[i] > mp) mp = KL.ps[i]; }
+      _t24Diag("keys n=" + KL.n + " handler avg=" + Math.round(ah / KL.hs.length) + "ms max=" + Math.round(mh) + "ms paint avg=" + Math.round(ap / KL.ps.length) + "ms max=" + Math.round(mp) + "ms slow=" + KL.slow);
+      KL.hs = []; KL.ps = []; KL.slow = ""; KL.slowMs = 0;
+    };
+    G.addEventListener("keydown", function (e) {
+      var t0 = nowMs(); KL.t0 = t0; KL.h = -1; KL.p = -1; KL.pend = 2; KL.n++;
+      var code = e.keyCode;
+      setTimeout(function () {
+        var h = nowMs() - t0; KL.hs.push(h);
+        if (h > KL.slowMs) { KL.slowMs = h; KL.slow = String(code) + "@" + ((G.V && V.view) || "?") + "/" + ((G.V && V.zone) || "?"); }
+        if (--KL.pend === 0) report();
+      }, 0);
+      var paint = function () {
+        KL.ps.push(nowMs() - t0);
+        if (--KL.pend === 0) report();
+      };
+      if (G.requestAnimationFrame) G.requestAnimationFrame(function () { setTimeout(paint, 0); });
+      else setTimeout(paint, 16);
+    }, true);
+  } catch (e2) {}
+
+  /* 4.37.1: playback start timing on Tizen 2.4: from startPlayback until the clock first moves, plus AVPlay state. */
+  try {
+    var PBW = { t0: 0, title: "", done: true, timer: null };
+    var hookPlay = function () {
+      if (typeof G.startPlayback !== "function" || G.startPlayback._t24) return;
+      var orig = G.startPlayback;
+      var wrapped = function () {
+        var r = orig.apply(this, arguments);
+        try {
+          PBW.t0 = Date.now(); PBW.done = false; PBW.title = String((G.P && P.title) || "").slice(0, 40);
+          _t24Diag("play-open " + PBW.title + " vod=" + !!(G.P && P.vod) + " url=" + String((G.P && P.urls && P.urls[0]) || "").replace(/\/(movie|series|live)\/[^\/]+\/[^\/]+\//, "/$1/*/*/").replace(/^https?:\/\/[^\/]+/, "").slice(-60));
+          clearInterval(PBW.timer);
+          PBW.timer = setInterval(function () {
+            try {
+              if (!G.P || !P.open) { clearInterval(PBW.timer); if (!PBW.done) { PBW.done = true; _t24Diag("play-closed-before-start " + PBW.title + " after " + (Date.now() - PBW.t0) + "ms"); } return; }
+              var st = "", t = 0;
+              try { if (P.useAV && G.webapis && webapis.avplay) { st = webapis.avplay.getState(); t = webapis.avplay.getCurrentTime() || 0; } else { var v = document.getElementById("video"); st = v.paused ? "PAUSED" : "PLAYING"; t = v.currentTime * 1000; } } catch (eS) { st = "err"; }
+              if (t > 0) { PBW.done = true; clearInterval(PBW.timer); _t24Diag("play-started " + PBW.title + " in " + (Date.now() - PBW.t0) + "ms state=" + st + " av=" + !!P.useAV); }
+              else if (Date.now() - PBW.t0 > 90000) { PBW.done = true; clearInterval(PBW.timer); _t24Diag("play-nostart " + PBW.title + " 90s state=" + st + " started=" + !!P.started); }
+            } catch (eT) { clearInterval(PBW.timer); }
+          }, 500);
+        } catch (eP) {}
+        return r;
+      };
+      wrapped._t24 = true;
+      G.startPlayback = wrapped;
+    };
+    hookPlay();
+    setTimeout(hookPlay, 3000);
+  } catch (e3) {}
+
   /* 4.37.0: Tizen 2.4 boot + error diagnostic beacon to local proxy /diag */
   function _t24Diag(msg) {
     try {
-      var u = (G.NF_CONFIG && G.NF_CONFIG.proxyUrls && G.NF_CONFIG.proxyUrls[0]) || "http://192.168.1.70:8765";
+      var L = (G.NF_CONFIG && G.NF_CONFIG.proxyUrls && G.NF_CONFIG.proxyUrls.length) ? G.NF_CONFIG.proxyUrls : ["http://192.168.1.70:8765"];
+      var u = L[0];
+      for (var q = 0; q < L.length; q++) if (String(L[q]).indexOf("192.168.1.70") >= 0) u = L[q];   // 4.37.1: proxyUrls[0] (192.168.1.84) is unreachable, so beacons never arrived
       var x = new XMLHttpRequest();
       x.open("POST", String(u).replace(/\/+$/, "") + "/diag", true);
+      try { x.timeout = 3000; } catch (eT) {}
       x.setRequestHeader("Content-Type", "text/plain");
       x.send("t24 " + String(msg).slice(0, 260));
     } catch (e) {}
@@ -291,6 +419,14 @@
         var lv = (G.CH && G.CH.all) ? G.CH.all.length : -1;
         _t24Diag("boot ua=" + String(navigator.userAgent || "").slice(0, 70) + " dev=" + (G.NF437 ? G.NF437.dev : "?") + " lp=" + lp + " prof=" + pn + " mv=" + mv + " lv=" + lv);
       } catch (e2) { _t24Diag("boot-chk-err " + e2); }
-    }, 6000);
+      try {
+        var act = (G.PF && G.PF.name) || "?";
+        var kids = (G.PD && G.PD.st && G.PD.st.kids === true);
+        var tabs = G.document.querySelectorAll("#tabs .tab"), tops = {}, sameRow = true, t0 = null;
+        for (var i = 0; i < tabs.length; i++) { var rr = tabs[i].getBoundingClientRect(); if (t0 === null) t0 = Math.round(rr.top); if (Math.abs(Math.round(rr.top) - t0) > 4) sameRow = false; }
+        var flexOk = false; try { flexOk = G.CSS && CSS.supports ? (CSS.supports("display", "-webkit-flex") || CSS.supports("display", "flex")) : false; } catch (e3) {}
+        _t24Diag("state active=" + act + " kids=" + kids + " navOneRow=" + sameRow + " tabs=" + tabs.length + " flex=" + flexOk);
+      } catch (e4) { _t24Diag("state-err " + e4); }
+    }, 12000);
   } catch (e) {}
 })(typeof window !== "undefined" ? window : this);
