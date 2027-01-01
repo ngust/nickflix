@@ -86,7 +86,9 @@ var N4_TVM = "https://api.tvmaze.com";
 function n4ShowKey(it) { return n4Norm(n4ShowName(it.n)) + "|" + (it.y || n4Year(it.n) || ""); }
 /* TVmaze show (episodes, cast, crew) for a series item; cb(entry or null) */
 function n4Show(it, cb) {
-  var key = n4ShowKey(it), c = n4CacheGet("nf_tvm4", key); if (c) { cb(c.none ? null : c); return; }
+  var key = n4ShowKey(it), c = n4CacheGet("nf_tvm4", key);
+  if (c && !c.none && !c.air) c = null;   /* 4.36.0: entries saved before air dates were kept are fetched again once */
+  if (c) { cb(c.none ? null : c); return; }
   if (N4C.busy[key]) { N4C.busy[key].push(cb); return; } N4C.busy[key] = [cb];
   function done(v) { var l = N4C.busy[key] || []; delete N4C.busy[key]; l.forEach(function (f) { try { f(v); } catch (e) {} }); }
   function fail(net) { if (!net) n4CachePut("nf_tvm4", key, { none: 1 }, 30); done(null); }
@@ -94,9 +96,9 @@ function n4Show(it, cb) {
   function full(id) {
     getJSON(N4_TVM + "/shows/" + id + "?embed[]=episodes&embed[]=cast&embed[]=crew", 12000).then(function (s) {
       var E = (s._embedded || {}), eps = {}, n = 0;
-      (E.episodes || []).forEach(function (e) { if (e.season != null && e.number != null) { eps[e.season + ":" + e.number] = [e.name || "", n4Strip(e.summary, 260)]; n++; } });
+      (E.episodes || []).forEach(function (e) { if (e.season != null && e.number != null) { eps[e.season + ":" + e.number] = [e.name || "", n4Strip(e.summary, 260), e.airdate || ""]; n++; } });
       var seasons = {}; (E.episodes || []).forEach(function (e) { seasons[e.season] = 1; });
-      var v = { id: s.id, name: s.name, eps: eps, epn: n, sn: Object.keys(seasons).length, sum: n4Strip(s.summary, 1400), genres: s.genres || [], status: s.status || "", rt: s.averageRuntime || s.runtime || 0,
+      var v = { id: s.id, name: s.name, eps: eps, epn: n, air: 1, sn: Object.keys(seasons).length, sum: n4Strip(s.summary, 1400), genres: s.genres || [], status: s.status || "", rt: s.averageRuntime || s.runtime || 0,
         prem: s.premiered || "", end: s.ended || "", net: (s.network && s.network.name) || (s.webChannel && s.webChannel.name) || "", ctry: (s.network && s.network.country && s.network.country.name) || "",
         rating: s.rating && s.rating.average || 0, imdb: (s.externals || {}).imdb || "", img: s.image && (s.image.original || s.image.medium) || "", lang: s.language || "",
         cast: (E.cast || []).slice(0, 14).map(function (x) { return { n: x.person && x.person.name || "", c: x.character && x.character.name || "", img: x.person && x.person.image && x.person.image.medium || "" }; }),
@@ -122,6 +124,7 @@ function n4ApplyEps(it, v) {
     var en = +(e.episode_num || i + 1), x = v.eps[(+s) + ":" + en]; if (!x) return;
     if (x[0] && !e._n4t && !n4Clean(e.title, it.n)) { e._n4t = x[0]; ch = true; }
     if (x[1] && !e._n4d && !_n3EpPlot424(e)) { e._n4d = x[1]; ch = true; }
+    if (x[2] && e._n436air !== x[2]) { e._n436air = x[2]; ch = true; }   /* 4.36.0: TVmaze air date */
   }); });
   if (ch) D.flat.forEach(function (f) { var e = n3EpById(f.id); if (e) f.title = epTitle(e); });
   if (ch && P && P.ep) { var pe = n3EpById(P.ep.id); if (pe) P.ep.title = epTitle(pe); }

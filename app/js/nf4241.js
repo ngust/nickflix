@@ -11,6 +11,7 @@ function n5Compact(r) {
   if (Array.isArray(o.info.backdrop_path)) o.info.backdrop_path = o.info.backdrop_path.slice(0, 1);
   var eps = r && r.episodes, add = function (s, e) {
     var i = e.info || {}, x = { id: e.id, episode_num: e.episode_num, season: e.season != null ? e.season : s, title: e.title || "", container_extension: e.container_extension || "mp4", info: {} };
+    if (i.air_date) x.info.air_date = i.air_date; if (i.releasedate) x.info.releasedate = i.releasedate; if (i.release_date) x.info.release_date = i.release_date;   /* 4.36.0: keep air dates in the saved episode list */
     if (i.duration_secs) x.info.duration_secs = i.duration_secs; if (i.duration) x.info.duration = i.duration; if (i.plot) x.info.plot = String(i.plot).slice(0, 300);
     (o.episodes[s] = o.episodes[s] || []).push(x);
   };
@@ -52,7 +53,7 @@ api = function (action, extra, timeout) {
 /* show names like "Seinfeld (US)_msub", "The Office (2005) VP", "Friends (US)" -> "Seinfeld", "The Office", "Friends" */
 var _n4ShowName4241 = n4ShowName;
 n4ShowName = function (n) {
-  var s = String(n || "").replace(/_(msub|sub|fr|en|es|de|it|nl|pt|ar|tr|pl|multi)\b/gi, " ");
+  var s = String(n || "").replace(/_(msub|sub|fr|en|eng|es|de|it|nl|pt|ar|tr|pl|multi)\b/gi, " ");
   s = _n4ShowName4241(s);
   s = s.replace(/\s*[\[(]\s*(US|UK|CA|AU|NZ|IE|FR|DE|ES|IT|NL|BE|SE|NO|DK|FI|MULTI|EN)\s*[\])]\s*/g, " ");
   s = s.replace(/\s+(NF|VP|MX|AMZN|DSNP|HMAX|ATVP|HULU|PCOK|PMTP)\s*$/i, "");

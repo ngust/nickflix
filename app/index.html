@@ -21,8 +21,10 @@
 <link rel="stylesheet" href="css/nf430_gauge.css">
 <link rel="stylesheet" href="css/nf433.css">
 <link rel="stylesheet" href="css/nf434_live.css">
+<link rel="stylesheet" href="css/nf436.css">
 <script>/* 4.35.1: the live pause screen gets the remote keys before every other listener. Inactive when it is not showing. */
-window.addEventListener("keydown", function (e) { if (typeof nf434Key === "function") nf434Key(e); }, true);</script>
+window.addEventListener("keydown", function (e) { if (typeof nf434Key === "function") nf434Key(e); }, true);
+window.addEventListener("keydown", function (e) { if (typeof nf436Key === "function") nf436Key(e); }, true);</script>
 <script src="$WEBAPIS/webapis/webapis.js"></script>
 </head>
 <body>
@@ -182,5 +184,6 @@ window.addEventListener("keydown", function (e) { if (typeof nf434Key === "funct
   <script src="js/nf430_gauge.js"></script>
   <script src="js/nf433_ascii.js"></script>
   <script src="js/nf434_live.js"></script>
+<script src="js/nf436.js"></script>
 </body>
 </html>

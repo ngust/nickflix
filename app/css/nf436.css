@@ -1,0 +1,14 @@
+/* 4.36.0 unaired episodes + stuck-start error */
+.ep.n436-soon{opacity:.5}
+.ep.n436-soon.f{opacity:.78}
+.ep .n436-badge{flex:none;margin-left:20px;font-size:22px;font-weight:700;letter-spacing:.5px;color:#ffb02e;border:2px solid rgba(255,176,46,.75);border-radius:10px;padding:4px 14px;background:rgba(255,176,46,.10)}
+.d-eps-h .n436-h{font-size:24px;font-weight:600;color:#ffb02e;letter-spacing:0}
+#nf436-dlg{position:fixed;left:0;top:0;width:1920px;height:1080px;z-index:95;background:rgba(0,0,0,.66);display:flex;align-items:center;justify-content:center;font-family:sans-serif;color:#fff}
+#nf436-dlg .n436-card{min-width:900px;max-width:1400px;background:rgba(24,24,32,.97);border:2px solid rgba(255,255,255,.12);border-radius:22px;padding:48px 64px 36px;text-align:center;box-shadow:0 20px 80px rgba(0,0,0,.6)}
+#nf436-dlg .n436-title{font-size:46px;font-weight:800;line-height:1.2}
+#nf436-dlg.k-soon .n436-title{color:#ffb02e}
+#nf436-dlg .n436-sub{font-size:30px;color:#d6d7de;margin-top:16px}
+#nf436-dlg .n436-note{font-size:26px;color:#a6a7b0;margin-top:18px;line-height:1.35}
+#nf436-dlg .n436-btns{display:flex;justify-content:center;margin-top:40px}
+#nf436-dlg .n436-btn{margin:0 16px}
+#nf436-dlg .n436-hint{font-size:22px;color:#7f808a;margin-top:34px}
