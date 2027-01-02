@@ -215,6 +215,8 @@ function n436Reason(px, diag) {
   var txt = (diag || []).join("\n");
   var rd451 = /451/.test(txt) && /debrid/i.test(txt);
   if (n436Future(air)) return { t: "This episode may not be released yet (airs " + n436Long(air) + ")", n: "The provider lists it, but it wouldn't start. It may be a placeholder until the episode airs." };
+    if (px && px.jake_rdonly && px.jake_rdonly.blocked) { var _rid = (String(px.jake_rdonly.path || "").match(/\/([^\/]+)$/) || [])[1] || ""; if (!_rid || String((P && P.curURL) || "").indexOf(_rid) >= 0) return { t: "Not available on Real-Debrid right now", n: "Debrid only is on (Settings > Playback), so the IPTV provider was not used." }; }
+  if (px && px.jake_wifi && px.jake_wifi.too_large) { var _jid = (String(px.jake_wifi.path || "").match(/\/([^\/]+)$/) || [])[1] || ""; if (!_jid || String((P && P.curURL) || "").indexOf(_jid) >= 0) return { t: "This title's only source is too large for this TV", n: "Real-Debrid refused the smaller copies, and the remaining source is about " + (px.jake_wifi.mbps || "?") + " Mbps." }; }
   if (missing) return { t: "Source unavailable from provider", n: "The provider has no playable file for this title right now." };
   if (rd451 && v && v.source === "upstream") return { t: "Real-Debrid blocked this title", n: "Real-Debrid refused the copies it found, and the provider's copy didn't start either." };
   if (rd451) return { t: "Real-Debrid blocked this title", n: "Real-Debrid refused the copies it found for this title." };

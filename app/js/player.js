@@ -307,11 +307,22 @@ function pbOpen(url, gen) {
     av.prepareAsync(function () {
       if (gen !== PB.gen) return; clearTimeout(PB.prepT);
       try {
+        var nfStart = function () {
         av.play(); P.started = true; PB.lastMove = Date.now(); pbGrace(resume > 0 ? 15000 : 12000);
         if (live) { var f = pbFmtOf(url); if (PB.okFmt[P.item.id] !== f) { PB.okFmt[P.item.id] = f; lsSet("nf_okfmt", PB.okFmt); } }
         if (PB.tries) { pdiag("recovered", "after " + PB.tries); osd("Reconnected", null, false); } else if (resume > 0) {} else osd("", null, false);
         PB.tries = 0; pbBadge(""); try { pxDirectBadge(); } catch (ePx2) {} pbProbe(av, url); try { auAuto(0); } catch (eA) {}
-        if (resume > 0) { try { av.seekTo(resume, function () { osd("Resumed at " + fmtTime(resume), null, false); }, function () {}); } catch (e3) {} }
+        if (resume > 0 && !window.NF_TIZEN24_BUILD) { try { av.seekTo(resume, function () { osd("Resumed at " + fmtTime(resume), null, false); }, function () {}); } catch (e3) {} }
+        };
+        /* 4.38.2 Tizen 2.4: seek while READY, before play, so a reopen does not flash the start of the title */
+        if (resume > 0 && window.NF_TIZEN24_BUILD) {
+          var nfSeekDone = false;
+          var nfAfterSeek = function (how) { if (nfSeekDone || gen !== PB.gen) return; nfSeekDone = true; pdiag("seek-before-play", how + " " + Math.round(resume / 1000) + "s"); nfStart(); };
+          try {
+            av.seekTo(resume, function () { nfAfterSeek("ok"); }, function () { nfAfterSeek("fail"); });
+            setTimeout(function () { nfAfterSeek("timeout"); }, 8000);
+          } catch (eSeek) { nfAfterSeek("throw"); }
+        } else nfStart();
       } catch (e1) { pbTrouble("error", String(e1)); }
     }, function (err) { if (gen === PB.gen) { clearTimeout(PB.prepT); pbTrouble("error", err && err.name ? err.name : String(err)); } });
     pbWatch(gen);
@@ -419,6 +430,17 @@ function pbBufWatch(gen) {
     if (gen !== PB.gen || !P.open || !PB.bufAt) return;
     if (Date.now() - PB.bufAt < 8000) return;
     pdiag("buf-long", Math.round((Date.now() - PB.bufAt) / 1000) + "s");
+    /* 4.38.2 Tizen 2.4: a mid-play buffer on a local spool often resumes by itself; reopening played from 0.
+       Give it until ~24 s, and nudge play() once, before reopening. */
+    if (window.NF_TIZEN24_BUILD && P.vod && P.started && Date.now() - PB.bufAt < 24000) {
+      try { if (webapis.avplay.getState() !== "PLAYING") webapis.avplay.play(); } catch (eN) {}
+      PB.bwT = setTimeout(function () {
+        if (gen !== PB.gen || !P.open || !PB.bufAt) return;
+        pdiag("buf-long", Math.round((Date.now() - PB.bufAt) / 1000) + "s");
+        pbRecoverLong(gen);
+      }, 15000);
+      return;
+    }
     if (pxCfg().on && !pxIsOurs(P.curURL || "")) {
       if (PX.ok === true) { pxFlip("buf-long"); return; }
       pxCheck(function (ok) { if (ok && P.open && gen === PB.gen) pxFlip("buf-long"); else pbRecoverLong(gen); });

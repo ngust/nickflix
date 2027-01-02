@@ -218,10 +218,12 @@ html.nf-lowpower .dl-hint {
   padding: 6px 12px !important;
 }
 
-/* 4.38.1: Downloads hint must not share pixels with list rows */
+/* 4.38.2: Downloads list stays below filter bar and clips cleanly above bottom hint */
 html.nf-lowpower #downloads .dl-list-wrap,
 html.nf-lowpower .dl-list-wrap {
-  bottom: 78px !important;
+  bottom: auto !important;
+  margin-bottom: 0 !important;
+  max-height: 550px !important;
   overflow: hidden !important;
 }
 html.nf-lowpower #downloads .dl-hint,
@@ -230,8 +232,21 @@ html.nf-lowpower .dl-hint {
   z-index: 5 !important;
 }
 
-html.nf-lowpower #downloads .dl-list-wrap,
-html.nf-lowpower .dl-list-wrap {
-  margin-bottom: 90px !important;
-  overflow: hidden !important;
+/* 4.38.2: Zero overlap on mode pills (no scale expansion) and card fallback initials below S1:E1 badge */
+html.nf-lowpower #modebar .mode.f,
+html.nf-lowpower #modebar .mode.surprise.f,
+html.nf-lowpower #modebar .mode.recur.f {
+  -webkit-transform: none !important;
+  transform: none !important;
+}
+html.nf-lowpower .card .art {
+  position: relative !important;
+}
+html.nf-lowpower .card .art .ph {
+  position: absolute !important;
+  top: 40px !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  height: auto !important;
 }

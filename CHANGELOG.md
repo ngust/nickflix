@@ -1,3 +1,16 @@
+## 4.38.2 (2027-01-01) — Jake TV mid-play restart fix, Debrid-only mode, 0-overlap UI & nfproxy 4.28.2
+- **Mid-play restart fix (Tizen 2.4)**: `player.js` now gives mid-play local-spool buffers up to 24 s (with a `play()` nudge) before reopening, and seeks while `READY` before `play()` (`seek-before-play`) so reopens never flash or restart from t=0. Verified on Dragon Ball Super (1166260): recovered cleanly through the previous t=122 s stall and played 3m37s with +30 s seek and zero restarts.
+- **Debrid-only mode for Jake's TV (ON by default; main TV unchanged)**:
+  - Added **Settings > Playback > Debrid only** toggle on Tizen 2.4 (`app/js/nf437.js`, default On). VOD appends `nf_rdonly=1` to proxy URLs; Live TV shows *"Live TV uses the main connection"* and is only allowed when the main TV's slot is free.
+  - `nfproxy 4.28.2` enforces `nf_rdonly=1` / `X-NF-Debrid-Only: 1` for secondary clients: tries Real-Debrid first, then fully-spooled/downloaded NAS copies (`source="spool"`, never holding the provider slot), and blocks any upstream open with HTTP 503 (`X-NF-Reason: rd_only`). The TV displays *"Not available on Real-Debrid right now"* within ~5 s.
+- **High-bitrate remux warning (>12 Mbps)**: `nfproxy 4.28.2` estimates bitrate from MKV/MP4 container duration (with multi-offset EBML scan and file-size fallback) and returns HTTP 503 (`X-NF-Reason: jake-too-large`) when Jake's only source exceeds 12 Mbps; the TV shows a clear warning dialog instead of stalling silently.
+- **UI overlaps & BACK latency (Tizen 2.4)**:
+  - Fixed mode-bar pill focus overlap (disabled `scale(1.07)` expansion in low-power mode), card fallback initials overlapping `S1:E1` badges (`.ph` positioned below `.csub`), and Downloads list layout (removed negative `bottom: 78px` shift; clipped `.dl-list-wrap` cleanly above `.dl-hint`).
+  - Made `nfScanUI` clip-aware for `overflow: hidden` containers.
+  - Deferred `savePD(true)` inside `closePlayer()` on Tizen 2.4 alongside deferred AVPlay flush and row refresh so single-press BACK exits playback fast.
+- **Proxy bugfixes (`nfproxy 4.28.2`)**: fixed `Live.close()` `AttributeError` on `tail_task`; classified fully-spooled secondary VOD as `source="spool"` so it does not report as holding the iBoostv slot or trigger false preemption; guarded secondary fill-ahead with `not primary_slot_busy()`; removed dead `jake-low` hook.
+- **Build & verification**: verified strict ES5 transpile via `tools/build_tizen24.js` (`es5Failures: 0`).
+
 ## 4.38.1 (2027-01-01) — Jake TV follow-ups: glyph tofu, exit deferral, provider fail-fast (nfproxy 4.28.1)
 - **Tizen 2.4 glyphs only**: Search (U+26B2) and Settings (U+2699) nav icons were hollow tofu boxes. The Tizen 2.4 polyfill replaces those nav icons with inline SVG and strips unsupported symbol/emoji code points from visible text. The in-list checkmark CSS glyph is replaced with '+'. Main TV build does not load polyfills_t24.js.
 - **Shows rows**: poster loads stay held for 900 ms after the last key (max 2.8 s), and row maintenance waits 850 ms of key idle. Glyph sweeps also wait until keys have been idle.

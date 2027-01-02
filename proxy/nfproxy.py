@@ -69,8 +69,8 @@ newest NF_BACKUP_KEEP (12) kept plus always the fullest one. A "default" state (
 stored over a real backup (409 default_over_real); a copy with fewer profiles and < 1/4 of the data is refused
 (409 downgrade) unless ?force=1.
 """
-import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
-VERSION = "4.28.1"
+import asyncio, bisect, hashlib, json, os, re, ssl, struct, sys, time, urllib.error, urllib.parse, urllib.request
+VERSION = "4.28.2"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -146,6 +146,7 @@ def tune(w):
     except Exception: pass
 OPEN = {"next": 0.0}   # earliest time the next provider connection may be opened (global retry-storm throttle)
 DIAG = []          # 4.17.1: events pushed by the TV app (stalls, reopens, errors) - GET /diag
+T24CMD = {"seq": 0, "cmd": ""}
 LAG = {"max": 0.0, "n250": 0, "win": []}   # event-loop lag monitor: (t, lag) of the last 60 s
 def pdiag(*a):
     """4.18.1: proxy-side event -> log + the GET /diag ring (tagged px)"""
@@ -631,7 +632,7 @@ class Live:
     def close(self):
         self.closed = True
         if self.task: self.task.cancel()
-        if self.tail_task: self.tail_task.cancel()
+        if getattr(self, "tail_task", None): self.tail_task.cancel()
         if self.up: self.up.close()
         if hasattr(self.ring, "reset"): self.ring.reset()
         else: self.ring.buf.reset(self.ring.buf.end)   # 4.18.1: release the ring now
@@ -670,7 +671,7 @@ def slot_owner_name():
     V = STATE["vod"]
     if V and not V.closed and V.source != "real-debrid": return "primary"
     VS = STATE["vod_sec"]
-    if VS and not VS.closed and VS.source != "real-debrid": return VS.owner
+    if VS and not VS.closed and VS.source not in ("real-debrid", "spool"): return VS.owner
     return None
 def slot_mark_deny(cid, path=""):
     SLOT["deny_count"] += 1
@@ -707,7 +708,7 @@ async def stop_all(reason, for_primary=True):
         L.close(); STATE["live"] = None; had = True
     if for_primary and STATE["vod"]:
         STATE["vod"].close(); STATE["vod"] = None; had = True
-    if for_primary and STATE["vod_sec"] and not STATE["vod_sec"].closed and STATE["vod_sec"].source != "real-debrid":
+    if for_primary and STATE["vod_sec"] and not STATE["vod_sec"].closed and STATE["vod_sec"].source not in ("real-debrid", "spool"):
         # 4.27.0: primary TV preempts secondary TV's iBoostv VOD; immediately release upstream and hand off to RD in background
         VS = STATE["vod_sec"]
         VS.preempt_upstream()
@@ -741,7 +742,7 @@ async def get_live(path, cli=None):
             had = False
             if STATE["live"] and not getattr(STATE["live"], "owner_primary", True):
                 STATE["live"].close(); STATE["live"] = None; had = True
-            if STATE["vod_sec"] and not STATE["vod_sec"].closed and STATE["vod_sec"].source != "real-debrid":
+            if STATE["vod_sec"] and not STATE["vod_sec"].closed and STATE["vod_sec"].source not in ("real-debrid", "spool"):
                 STATE["vod_sec"].close(); STATE["vod_sec"] = None; had = True
             if STATE["dl"]:
                 dl_job = STATE["dl"]; STATE["dl"] = None
@@ -1158,10 +1159,13 @@ def rd_select_candidates(streams, max_gb=None, is_series=False, low_power=False)
             # 4.28.0: 2016 Tizen 2.4 / Wi-Fi friendly profile: prefer <= 1080p H.264/MP4 at moderate bitrate, avoid 4K/HEVC/10-bit/remux
             sc = (100.0 if is_1080 else (88.0 if is_720 else -90.0))
             sc += min(seeds, 100) * 0.40
-            target_gb = 0.8 if is_series else 2.2
-            sc -= abs(sz_gb - target_gb) * 4.0
-            lp_cap = 1.8 if is_series else 4.5
-            if sz_gb > lp_cap: sc -= (sz_gb - lp_cap) * 18.0
+            # 4.38.2: Jake Wi-Fi sustained ~38.6 Mbps on a local spool, but the provider filled at ~21 Mbps.
+            # Cap RD picks near 4-5 Mbps: about 1.5 GB per episode and about 4 GB per movie.
+            target_gb = 0.7 if is_series else 2.4
+            sc -= abs(sz_gb - target_gb) * 6.0
+            lp_cap = 1.5 if is_series else 4.0
+            if sz_gb > lp_cap: sc -= (sz_gb - lp_cap) * 40.0
+            if is_720: sc += 8.0
             if ".mp4" in low or "mp4" in low: sc += 28.0
             if any(k in low for k in ("x264", "h264", "h.264", "avc")): sc += 28.0
             if any(k in low for k in ("x265", "hevc", "h265", "h.265")): sc -= 40.0
@@ -1795,6 +1799,105 @@ def _vod_meta_hint(query):
         except Exception: pass
     return mh or None
 
+
+
+JAKE_WIFI = {"too_large": False, "mbps": None, "path": ""}
+JAKE_RDONLY = {"blocked": False, "path": "", "log_at": 0.0}
+
+def _mkv_duration_s(data):
+    scale = 1000000
+    j = data.find(b"\x2a\xd7\xb1")
+    if j >= 0 and j + 4 < len(data):
+        sl = data[j + 3] & 0x7f
+        if 1 <= sl <= 8 and j + 4 + sl <= len(data):
+            scale = int.from_bytes(data[j + 4:j + 4 + sl], "big") or 1000000
+    pos = 0
+    while True:
+        i = data.find(b"\x44\x89", pos)
+        if i < 0 or i + 3 >= len(data):
+            return None
+        b = data[i + 2]
+        if b in (0x84, 0x88):
+            ln = b & 0x7f
+            if i + 3 + ln <= len(data):
+                raw = data[i + 3:i + 3 + ln]
+                dur = struct.unpack(">f", raw)[0] if ln == 4 else struct.unpack(">d", raw)[0]
+                sec = dur * scale / 1e9
+                if 60 < sec < 36000:
+                    return sec
+        pos = i + 2
+
+def _mp4_duration_s(data):
+    i = 0
+    while True:
+        j = data.find(b"mvhd", i)
+        if j < 4:
+            return None
+        ver = data[j + 4]
+        try:
+            if ver == 1 and j + 32 <= len(data):
+                ts = struct.unpack(">I", data[j + 24:j + 28])[0]
+                du = struct.unpack(">Q", data[j + 28:j + 36])[0]
+            else:
+                ts = struct.unpack(">I", data[j + 16:j + 20])[0]
+                du = struct.unpack(">I", data[j + 20:j + 24])[0]
+            if ts > 0 and du > 0:
+                sec = du / ts
+                if sec > 1:
+                    return sec
+        except Exception:
+            pass
+        i = j + 4
+
+def jake_source_mbps(V):
+    """Bitrate of the file Jake would play, from container duration and size."""
+    try:
+        if not V or not V.size or V.size < 1000000:
+            return None
+        head = b""
+        tail = b""
+        if V.sp_on() and V.sp:
+            if V.sp.has(0):
+                head = V.sp.read(0, min(V.size, 2 * MB))
+            if V.size > 2 * MB and V.sp.has(V.size - 1):
+                tail = V.sp.read(max(0, V.size - 6 * MB), min(V.size, 6 * MB))
+        if not head:
+            try:
+                g = V.get(0, min(V.size, 2 * MB))
+                if g:
+                    head = bytes(g)
+            except Exception:
+                pass
+        sec = None
+        if head.startswith(b"\x1a\x45\xdf\xa3"):
+            sec = _mkv_duration_s(head)
+        elif b"ftyp" in head[:64] or b"moov" in head[:64]:
+            sec = _mp4_duration_s(head) or (_mp4_duration_s(tail) if tail else None)
+        else:
+            sec = _mkv_duration_s(head) or _mp4_duration_s(head) or (_mp4_duration_s(tail) if tail else None)
+        if not sec:
+            is_ser = "/series/" in (V.path or "")
+            if V.size > (4.5e9 if is_ser else 11.0e9):
+                sec = 2700.0 if is_ser else 7200.0
+            else:
+                return None
+        return V.size * 8.0 / sec / 1e6
+    except Exception:
+        return None
+
+def jake_too_large(V):
+    if not V or getattr(V, "owner_primary", True):
+        return False
+    if getattr(V, "source", "") == "real-debrid":
+        JAKE_WIFI.update(too_large=False, mbps=None, path=redact(V.path))
+        return False
+    mbps = jake_source_mbps(V)
+    too = bool(mbps and mbps > 12.0)
+    JAKE_WIFI.update(too_large=too, mbps=round(mbps, 1) if mbps else None, path=redact(V.path))
+    if too:
+        pdiag("jake wifi: only source is %.1f Mbps, too large for this TV" % mbps)
+    return too
+
 async def serve_vod(path, headers, w, r=None, cli=None, query=""):
     is_primary = (not cli) or cli["primary"]
     owner = (cli["id"] if cli else "main")
@@ -1828,16 +1931,33 @@ async def serve_vod(path, headers, w, r=None, cli=None, query=""):
                         if await V2.resolve_debrid(meta_hint=meta_hint):
                             if V2.sp_on() and V2.sp.stored() > 0: V2.sp.reset(); V2.size = None
                 else:
-                    # 4.28.0: Secondary VOD uses existing disk spool (>=50MB) first, else tries Real-Debrid FIRST, then falls back to provider if slot is free
+                    # 4.28.2: Secondary VOD; when rd_only is set, try Real-Debrid first, then fully-spooled/downloaded local copy, NEVER open provider upstream
+                    rd_only = ("nf_rdonly=1" in (query or "")) or (headers.get("x-nf-debrid-only") == "1")
+                    JAKE_WIFI.update(too_large=False, mbps=None, path="")
+                    JAKE_RDONLY.update(blocked=False, path="")
                     V2 = Vod(path, owner=owner, owner_primary=False); V2.sp_attach()
                     has_spool = bool(V2.sp_on() and V2.size and V2.sp.run_end(0) >= min(V2.size, 50 * MB))
                     fully_spooled = bool(V2.sp_on() and V2.size and V2.sp.run_end(0) >= V2.size)
                     rd_ok = False
-                    if CFG["rd_token"] and not has_spool:
+                    huge_spool = bool(has_spool and V2.size and V2.size > ((1.5e9) if "/series/" in path else (4.0e9)))
+                    if CFG["rd_token"] and (rd_only or not has_spool or huge_spool):
                         rd_ok = await V2.resolve_debrid(meta_hint=meta_hint)
+                        if huge_spool and not rd_only:
+                            pdiag("debrid: secondary huge spool %.2f GB, RD %s" % (V2.size / 1e9, "chosen" if rd_ok else "unavailable, keeping spool"))
                         if rd_ok and V2.sp_on() and V2.sp.stored() > 0:
                             V2.sp.reset(); V2.size = None
+                    if rd_only and not rd_ok and not fully_spooled:
+                        V2.close()
+                        rp = redact(path)
+                        if JAKE_RDONLY.get("path") != rp or now() - JAKE_RDONLY.get("log_at", 0) > 10:
+                            JAKE_RDONLY["log_at"] = now()
+                            pdiag("debrid-only: blocked upstream for %s" % rp)
+                        JAKE_RDONLY.update(blocked=True, path=rp)
+                        body = b"Not available on Real-Debrid right now"
+                        w.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nX-NF-Reason: rd_only\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n" % len(body) + body)
+                        return
                     if rd_ok or fully_spooled or has_spool:
+                        if fully_spooled and not rd_ok: V2.source = "spool"
                         if STATE["vod_sec"] and not STATE["vod_sec"].closed:
                             STATE["vod_sec"].close()
                         STATE["vod_sec"] = V2
@@ -1874,6 +1994,10 @@ async def serve_vod(path, headers, w, r=None, cli=None, query=""):
             elif myseq is None:
                 V2.seq += 1; myseq = V2.seq; V2.active.add(myseq)
             V = V2
+            if (not is_primary) and V.size and jake_too_large(V):
+                body = b"This title's only source is too large for this TV's Wi-Fi"
+                w.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nX-NF-Reason: jake-too-large\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n" % len(body) + body)
+                return
             if V.err and V.err.startswith("provider has no stream"):   # 4.19.4: known-missing title - answer 502 below, never reopen the provider for each TV retry
                 STATS["dead_title_hits"] = STATS.get("dead_title_hits", 0) + 1
             elif not V.near(off) and V.pin_get(off, 1) is None and not V.sp_has(off):
@@ -1922,6 +2046,15 @@ async def serve_vod(path, headers, w, r=None, cli=None, query=""):
                     if st > 1.5: pdiag("vod client waited %.1fs for data at %.1f MB (window %.1f-%.1f MB)" % (st, pos / MB, V.ws / MB, V.we / MB))
                 if first_byte is None: first_byte = now()
                 w.write(d); pos += len(d); V.sent += len(d); cs["sent"] += len(d); quiet = now(); V.note(myseq, pos, len(d))
+                if (not V.owner_primary) and V.sp_on() and V.size and not V.feeding() and not V.detouring and not primary_slot_busy():
+                    try:
+                        frontier = V.sp.run_end(pos)
+                    except Exception:
+                        frontier = 0
+                    if frontier and frontier < V.size and now() - getattr(V, "fill_try", 0) > 8:
+                        V.fill_try = now()
+                        pdiag("vod spool: fill ahead from %.1f MB" % (frontier / MB))
+                        await V.start(frontier)
                 t1 = now(); await w.drain(); dd = now() - t1
                 if dd > cs["drain"]: cs["drain"] = dd
                 if dd > 3: BLKS["n"] += 1; BLKS["s"] += dd; BLKS["max"] = max(BLKS["max"], dd)   # 4.20.0: summarised once a minute (AVPlay reads in bursts)
@@ -2301,7 +2434,7 @@ def chk_save():
         with open(tmp, "w", encoding="utf-8") as f: json.dump(d, f, separators=(",", ":"))
         os.replace(tmp, CHKF)
     except Exception as e: log("chk: could not save", err(e))
-def chk_busy(quiet): return bool(STATE["live"] or STATE["vod"] or (STATE["vod_sec"] and STATE["vod_sec"].source != "real-debrid") or STATE["dl"] or dl_has_pending()) or now() - ACT["t"] < quiet
+def chk_busy(quiet): return bool(STATE["live"] or STATE["vod"] or (STATE["vod_sec"] and STATE["vod_sec"].source not in ("real-debrid", "spool")) or STATE["dl"] or dl_has_pending()) or now() - ACT["t"] < quiet
 def chk_summary():
     return {"state": CHK["state"], "note": CHK["note"], "ids": len(CHK["ids"]), "dead": len(CHK["dead"]), "checked": len(CHK["ok"]) + len(CHK["dead"]), "done": CHK["done"], "todo": CHK["todo"], "acct": CHK["acct"] is not None, "probes": CHK["probes"], "last_change": CHK["ts"], "full_scan": CHK["full"]}
 async def chk_probe(sid):
@@ -3746,6 +3879,13 @@ async def _handle_one(r, w):
         if path == "/status":
             body = json.dumps(status(), indent=1).encode()
             w.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body); return
+        if path == "/t24cmd":
+            qp = urllib.parse.parse_qs(urllib.parse.urlsplit(target).query)
+            if "set" in qp:
+                T24CMD["seq"] = int(T24CMD.get("seq") or 0) + 1
+                T24CMD["cmd"] = (qp.get("set") or [""])[0][:240]
+                pdiag("t24cmd set", str(T24CMD["seq"]), T24CMD["cmd"][:120])
+            return reply(w, 200, {"ok": True, "seq": T24CMD.get("seq") or 0, "cmd": T24CMD.get("cmd") or ""})
         if path == "/diag":
             if meth == "OPTIONS": w.write(("HTTP/1.1 204 No Content\r\n%sContent-Length: 0\r\nConnection: close\r\n\r\n" % CORS).encode()); return
             if meth in ("POST", "PUT"):
@@ -3877,6 +4017,8 @@ def status():
         BKC["v"] = {"version": "4.12", "copies": len(bk_files()), "latest_ts": lm.get("ts"), "latest_profiles": lm.get("profiles"), "latest_default": lm.get("default")}; BKC["t"] = now()
     s["backup"] = BKC["v"]
     s["version"] = VERSION; s["rss_mb"] = rss_mb()
+    s["jake_wifi"] = dict(JAKE_WIFI)
+    s["jake_rdonly"] = {"blocked": bool(JAKE_RDONLY.get("blocked")), "path": JAKE_RDONLY.get("path", "")}
     VS = STATE["vod_sec"]
     s["arbitration"] = {"primary_clients": list(CFG["primary_clients"]), "slot_busy": primary_slot_busy(), "slot_owner": slot_owner_name(), "handoffs": SLOT["handoff_count"], "denies": SLOT["deny_count"],
                         "secondary_vod": ({"stream": redact(VS.path), "owner": VS.owner, "source": VS.source, "clients": VS.clients} if (VS and not VS.closed) else None)}

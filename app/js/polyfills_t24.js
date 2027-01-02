@@ -444,7 +444,7 @@
     var lastScreenKey = "", idleScanT = null;
     function screenTag() {
       try {
-        if (typeof P !== "undefined" && P && P.open) return "player";
+        if (G.P && G.P.open) return "player";
         if (typeof D !== "undefined" && D && D.open) return "details:" + ((D.item && D.item.id) || "");
         if (typeof OV !== "undefined" && OV && OV.top && OV.top()) {
           var top = OV.top();
@@ -461,7 +461,7 @@
     G.nfScanUI = function (tag) {
       try {
         var nodes = [];
-        function walk(el) {
+        function walk(el, clip) {
           if (!el || el.nodeType !== 1) return;
           if (el.className && typeof el.className === "string" && el.className.indexOf("hidden") >= 0) return;
           var st = el.style;
@@ -473,11 +473,17 @@
           txt = txt.replace(/\s+/g, " ").replace(/^ | $/g, "");
           if (txt) {
             var r = el.getBoundingClientRect();
-            if (r.width >= 2 && r.height >= 2 && r.bottom > 0 && r.top < 1080 && r.right > 0 && r.left < 1920) {
-              nodes.push({ el: el, txt: txt.slice(0, 28), r: r, cs: cs });
+            var vr = clip ? { left: Math.max(r.left, clip.left), top: Math.max(r.top, clip.top), right: Math.min(r.right, clip.right), bottom: Math.min(r.bottom, clip.bottom) } : r;
+            if (vr.right - vr.left >= 2 && vr.bottom - vr.top >= 2 && vr.bottom > 0 && vr.top < 1080 && vr.right > 0 && vr.left < 1920) {
+              nodes.push({ el: el, txt: txt.slice(0, 28), r: vr, cs: cs });
             }
           }
-          for (c = el.firstElementChild; c; c = c.nextElementSibling) walk(c);
+          var nextClip = clip;
+          if (cs && (cs.overflow === "hidden" || cs.overflowY === "hidden")) {
+            var cr = el.getBoundingClientRect();
+            nextClip = clip ? { left: Math.max(cr.left, clip.left), top: Math.max(cr.top, clip.top), right: Math.min(cr.right, clip.right), bottom: Math.min(cr.bottom, clip.bottom) } : cr;
+          }
+          for (c = el.firstElementChild; c; c = c.nextElementSibling) walk(c, nextClip);
         }
         var root = document.body;
         try {
@@ -510,7 +516,7 @@
           if (x > 6 && y > 6) hits.push(a.txt + " <> " + b.txt + " " + Math.round(x) + "x" + Math.round(y));
         }
         var sc = tag || screenTag();
-        _t24Diag("t24-ui screen=" + sc + " texts=" + nodes.length + " overflow=" + ov.length + " hits=" + hits.length + " | " + ov.slice(0, 4).join(" ; ") + " || " + hits.slice(0, 5).join(" ; "));
+        _t24Diag("t24-ui screen=" + sc + " foc=" + (function () { try { var f = document.querySelector(".f"); return f ? String(f.textContent || "").replace(/\s+/g, " ").slice(0, 36) : ""; } catch (eF) { return ""; } })() + " q=" + (function () { try { var q = document.getElementById("search-q"); return q ? String(q.textContent || "").slice(0, 20) : ""; } catch (eQ) { return ""; } })() + " texts=" + nodes.length + " overflow=" + ov.length + " hits=" + hits.length + " | " + ov.slice(0, 4).join(" ; ") + " || " + hits.slice(0, 5).join(" ; "));
         return { screen: sc, texts: nodes.length, overflow: ov, hits: hits };
       } catch (eU) { _t24Diag("t24-ui err " + eU); return null; }
     };
@@ -519,7 +525,7 @@
       idleScanT = setTimeout(function () {
         if (Date.now() - (G._t24LastKey || 0) < 2500) { scheduleIdleScan(); return; }
         var sc = screenTag();
-        if (sc === "player" || sc === lastScreenKey) return;
+        if (sc === "player") return;
         lastScreenKey = sc;
         G.nfScanUI(sc);
       }, 3000);
@@ -533,7 +539,7 @@
     setInterval(function () {
       try {
         var st = "", t = 0, open = false;
-        try { open = typeof P !== "undefined" && P && P.open; } catch (eO) {}
+        try { open = !!(G.P && G.P.open); } catch (eO) {}
         try {
           if (G.webapis && webapis.avplay) {
             st = webapis.avplay.getState() || "";
@@ -543,7 +549,7 @@
         if (!open && st !== "PLAYING" && st !== "PAUSED" && st !== "READY") { lastClock = -1; return; }
         playSeen++;
         if (playSeen % 4 === 1 || t !== lastClock) {
-          _t24Diag("t24-clock t=" + Math.round(t/1000) + "s state=" + st + " open=" + !!open + " started=" + !!(typeof P !== "undefined" && P && P.started) + " vod=" + !!(typeof P !== "undefined" && P && P.vod) + " " + String((typeof P !== "undefined" && P && P.title) || "").slice(0, 36));
+          _t24Diag("t24-clock t=" + Math.round(t/1000) + "s state=" + st + " open=" + !!open + " started=" + !!(G.P && G.P.started) + " vod=" + !!(G.P && G.P.vod) + " " + String((G.P && G.P.title) || "").slice(0, 36) + " hid=" + (function () { try { var pl = document.getElementById("player"); return pl && pl.className.indexOf("hidden") >= 0 ? 1 : 0; } catch (eH) { return "?"; } })() + " foc=" + (function () { try { var f = document.querySelector(".f, .focus, .focused"); return f ? String(f.textContent || "").replace(/\s+/g, " ").slice(0, 40) : ""; } catch (eF) { return ""; } })() + " q=" + (function () { try { var q = document.getElementById("search-q"); return q ? String(q.textContent || "").slice(0, 24) : ""; } catch (eQ) { return ""; } })());
         }
         lastClock = t;
       } catch (e2) {}
@@ -641,5 +647,94 @@
       else document.addEventListener("DOMContentLoaded", startMo);
     }
   } catch (eG) {}
+
+
+  /* 4.38.2 test-only: poll proxy /t24cmd and start a movie/series by id, or BACK/seek/scan. Not used by the main TV build. */
+  try {
+    if (window.NF_TIZEN24_BUILD) {
+      var nfCmdSeq = 0, nfCmdReady = false;
+      function nfCmdBase() {
+        try {
+          var L = (G.NF_CONFIG && G.NF_CONFIG.proxyUrls && G.NF_CONFIG.proxyUrls.length) ? G.NF_CONFIG.proxyUrls : ["http://192.168.1.70:8765"];
+          for (var q = 0; q < L.length; q++) if (String(L[q]).indexOf("192.168.1.70") >= 0) return String(L[q]).replace(/\/+$/, "");
+          return String(L[0]).replace(/\/+$/, "");
+        } catch (e) { return "http://192.168.1.70:8765"; }
+      }
+      function nfCmdRun(cmd) {
+        var parts = String(cmd || "").split("|");
+        var op = parts[0] || "";
+        try {
+          if (op === "back") {
+            if (G.P && G.P.open && typeof closePlayer === "function") closePlayer();
+            _t24Diag("t24cmd back open=" + !!(G.P && G.P.open));
+            return;
+          }
+          if (op === "seek") {
+            var ms = parseInt(parts[1] || "30000", 10) || 30000;
+            if (typeof seek === "function") seek(ms);
+            _t24Diag("t24cmd seek " + ms);
+            return;
+          }
+          if (op === "scan") {
+            if (typeof G.nfScanUI === "function") G.nfScanUI();
+            return;
+          }
+          if (op === "simfail") {
+            if (G.P && G.P.open && typeof closePlayer === "function") closePlayer();
+            G.P.item = { t: "movies", id: "simfail", n: "FailFast Sim", ext: "mkv" };
+            G.P.ep = null; G.P.list = null;
+            startPlayback("FailFast Sim", ["http://127.0.0.1:1/dead.mkv"], true, 0);
+            _t24Diag("t24cmd simfail started");
+            return;
+          }
+          if (op === "play") {
+            var kind = parts[1] || "movie";
+            var id = parts[2] || "";
+            var ext = parts[3] || "mp4";
+            var title = parts[4] || id;
+            var resume = parseInt(parts[5] || "0", 10) || 0;
+            var season = parts[6];
+            var episode = parts[7];
+            if (!id) { _t24Diag("t24cmd play missing id"); return; }
+            if (G.P && G.P.open && typeof closePlayer === "function") closePlayer();
+            if (typeof D !== "undefined" && D && D.open && typeof closeDetails === "function") closeDetails();
+            if (kind === "series") {
+              G.P.item = { t: "series", id: id, n: title, ext: ext };
+              G.P.ep = { s: season || "1", e: episode || "1", id: id, ext: ext, title: title };
+              G.P.series = null; G.P.flatIdx = -1; G.P.list = null;
+              startPlayback(title, [base() + "/series/" + cred() + "/" + id + "." + ext], true, resume);
+            } else {
+              G.P.item = { t: "movies", id: id, n: title, ext: ext };
+              G.P.ep = null; G.P.list = null;
+              startPlayback(title, [base() + "/movie/" + cred() + "/" + id + "." + ext], true, resume);
+            }
+            _t24Diag("t24cmd play " + kind + " " + id + " " + title + " resume=" + resume);
+            return;
+          }
+          _t24Diag("t24cmd unknown " + op);
+        } catch (eR) { _t24Diag("t24cmd err " + eR); }
+      }
+      function nfCmdPoll() {
+        try {
+          var x = new XMLHttpRequest();
+          x.open("GET", nfCmdBase() + "/t24cmd", true);
+          try { x.timeout = 3000; } catch (eT) {}
+          x.onreadystatechange = function () {
+            if (x.readyState !== 4) return;
+            try {
+              var j = JSON.parse(x.responseText || "{}");
+              var seq = j.seq || 0;
+              if (!nfCmdReady) { nfCmdSeq = seq; nfCmdReady = true; return; }
+              if (seq && seq !== nfCmdSeq) { nfCmdSeq = seq; nfCmdRun(j.cmd || ""); }
+            } catch (eP) {}
+          };
+          x.send();
+        } catch (eX) {}
+      }
+      setInterval(nfCmdPoll, 2000);
+      setTimeout(nfCmdPoll, 4000);
+    }
+  } catch (eCmd) {}
+
 
 })(typeof window !== "undefined" ? window : this);

@@ -431,6 +431,7 @@ if (window.NF_TIZEN24_BUILD && typeof pxRewrite === "function") {
       if (it.imdb) qs.push("nf_im=" + encodeURIComponent(String(it.imdb).slice(0, 32)));
       if (ep && ep.s != null) qs.push("nf_s=" + encodeURIComponent(String(ep.s)));
       if (ep && ep.e != null) qs.push("nf_e=" + encodeURIComponent(String(ep.e)));
+      if (typeof nfJakeRdOnly === "function" && nfJakeRdOnly()) qs.push("nf_rdonly=1");
       if (!qs.length) return u;
       return u + (u.indexOf("?") >= 0 ? "&" : "?") + qs.join("&");
     } catch (e) { return u; }
@@ -479,23 +480,52 @@ if (window.NF_TIZEN24_BUILD && typeof lgPreviewSoon === "function") {
 /* 4.38.1 Tizen 2.4: BACK from playback hides the player immediately; AVPlay stop/close and row refresh run after the UI paints */
 if (window.NF_TIZEN24_BUILD) {
   var nf381AvPending = false;
+  var nf381AvTimer = null;
+  function nf381AvState() {
+    try { return (window.webapis && webapis.avplay && webapis.avplay.getState()) || ""; } catch (e) { return "err"; }
+  }
   function nf381FlushAv() {
+    if (nf381AvTimer) { clearTimeout(nf381AvTimer); nf381AvTimer = null; }
     if (!nf381AvPending) return;
     nf381AvPending = false;
-    try { if (window.webapis && webapis.avplay) { try { webapis.avplay.stop(); } catch (e1) {} try { webapis.avplay.close(); } catch (e2) {} } } catch (e3) {}
+    var before = nf381AvState();
+    try {
+      if (window.webapis && webapis.avplay) {
+        if (before && before !== "NONE" && before !== "IDLE") { try { webapis.avplay.stop(); } catch (e1) {} }
+        try { webapis.avplay.close(); } catch (e2) {}
+        var mid = nf381AvState();
+        if (mid && mid !== "NONE" && mid !== "IDLE") {
+          try { webapis.avplay.stop(); } catch (e4) {}
+          try { webapis.avplay.close(); } catch (e5) {}
+        }
+      }
+    } catch (e3) {}
+    try { if (typeof PB !== "undefined") PB.lastClose = Date.now(); } catch (eL) {}
+    try { if (typeof _t24Diag === "function") _t24Diag("av-flush before=" + before + " after=" + nf381AvState() + " open=" + !!(typeof P !== "undefined" && P && P.open)); } catch (eD) {}
   }
   if (typeof stopMedia === "function") {
     stopMedia = function () {
+      try {
+        if (typeof PB !== "undefined") {
+          clearTimeout(PB.prepT); clearTimeout(PB.bwT); PB.bwT = null;
+          clearInterval(PB.wdT); PB.wdT = null;
+          if (typeof pbRefillEnd === "function") pbRefillEnd(true);
+        }
+      } catch (eC) {}
       var v = $("video");
       try { v.pause(); } catch (e3) {}
       if (v.getAttribute("src")) { v.removeAttribute("src"); try { v.load(); } catch (e4) {} }
-      if (P.useAV && typeof avOK === "function" && avOK()) {
-        try { webapis.avplay.setDisplayRect(0, 0, 1, 1); } catch (eR) {}
-        if (!nf381AvPending) {
+      var av = false;
+      try { av = !!(window.webapis && webapis.avplay && avOK()); } catch (eA) { av = false; }
+      if (av) {
+        var st = nf381AvState();
+        if (P.useAV || (st && st !== "NONE" && st !== "IDLE")) {
           nf381AvPending = true;
-          setTimeout(nf381FlushAv, 350);
+          if (!nf381AvTimer) {
+            nf381AvTimer = setTimeout(function () { nf381AvTimer = null; nf381FlushAv(); }, 40);
+          }
+          return;
         }
-        return;
       }
     };
   }
@@ -517,10 +547,112 @@ if (window.NF_TIZEN24_BUILD) {
       }
       return _refresh381.apply(this, arguments);
     };
+    if (typeof savePD === "function") {
+      var _savePD382 = savePD, nf382SaveT = null;
+      savePD = function () {
+        if (nf381Defer) {
+          clearTimeout(nf382SaveT);
+          nf382SaveT = setTimeout(function () { nf382SaveT = null; try { _savePD382(true); } catch (eS) {} }, 250);
+          return;
+        }
+        return _savePD382.apply(this, arguments);
+      };
+    }
     closePlayer = function () {
       nf381Defer = true;
       try { return _close381.apply(this, arguments); }
       finally { nf381Defer = false; }
     };
   }
+}
+
+/* 4.38.2 Tizen 2.4: if Jake's only source is a high-bitrate provider remux, say so instead of stalling */
+if (window.NF_TIZEN24_BUILD) {
+  setInterval(function () {
+    try {
+      if (!P || !P.open || !P.vod || P.started) return;
+      if (typeof NF436 === "object" && NF436 && NF436.err) return;
+      var base = ""; try { base = nf422PxBase(); } catch (e) {}
+      if (!base || typeof getJSON !== "function") return;
+      getJSON(base + "/status", 2500).then(function (st) {
+        try {
+          if (!st || !st.jake_wifi || !st.jake_wifi.too_large) return;
+          if (!P.open || P.started || (NF436 && NF436.err)) return;
+          var jid = (String(st.jake_wifi.path || "").match(/\/([^\/]+)$/) || [])[1] || "";
+          var curU = String((P.urls && P.urls[0]) || P.curURL || ""); if (jid && curU.indexOf(jid) < 0) return;
+          var why = { t: "This title's only source is too large for this TV", n: "Real-Debrid refused the smaller copies, and the remaining source is about " + (st.jake_wifi.mbps || "?") + " Mbps." };
+          try { pdiag("jake-too-large", String(st.jake_wifi.mbps || "")); } catch (e2) {}
+          ++PB.gen; clearTimeout(PB.rcT); clearTimeout(PB.prepT); stopMedia(); pbBadge(""); PB.tries = 0; P.dead = true;
+          try { osd("", "", false); } catch (e3) {}
+          NF436.err = why;
+          if (typeof n436Dialog === "function") n436Dialog({ kind: "err", title: why.t, sub: String(P.title || ""), note: why.n, btns: [{ t: "Retry", f: function () { if (typeof n436Retry === "function") n436Retry(); } }, { t: "Back", f: function () { if (typeof n436ErrBack === "function") n436ErrBack(); } }], sel: 0 });
+        } catch (e4) {}
+      }, function () {});
+    } catch (e) {}
+  }, 2000);
+}
+
+
+/* 4.38.2 Tizen 2.4: "Debrid only" setting (ON by default on Jake's TV; main TV untouched).
+   VOD uses Real-Debrid first, then fully-spooled/downloaded NAS copy, never the IPTV provider.
+   Live TV shows "Live TV uses the main connection" and is only allowed when the main slot is free. */
+if (window.NF_TIZEN24_BUILD) {
+  window.nfJakeRdOnly = function () {
+    try { return lsGet("nf_jake_rdonly", true) !== false; } catch (e) { return true; }
+  };
+  if (typeof stPlayback === "function") {
+    var _stPlayback382 = stPlayback;
+    stPlayback = function (inner, ln) {
+      _stPlayback382.apply(this, arguments);
+      try {
+        var on = nfJakeRdOnly();
+        inner.appendChild(ce("div", "s-sec", "Jake's TV source mode"));
+        var lR = ce("div", "s-line");
+        var bR = chip("Debrid only: " + (on ? "On" : "Off"),
+          on ? "Movies & shows use Real-Debrid first, then any copy already on the NAS. Never uses the IPTV provider slot. Live TV uses the main connection when free." :
+               "Off - falls back to the IPTV provider if Real-Debrid has no copy (only when the main TV is not using it).",
+          true, null, "wide act" + (on ? " on" : ""));
+        bR._key = "pb:rdonly";
+        bR._act = function () {
+          var next = !nfJakeRdOnly();
+          try { lsSet("nf_jake_rdonly", next); } catch (eS) {}
+          renderSettings("pb:rdonly");
+          toast("Debrid only: " + (next ? "On" : "Off"));
+        };
+        lR.appendChild(bR); inner.appendChild(lR); lnAdd(ln, lR, [bR]);
+      } catch (eU) {}
+    };
+  }
+  if (typeof startPlayback === "function") {
+    var _spRd382 = startPlayback;
+    startPlayback = function (title, urls, vod, resumeMs) {
+      try {
+        if (!vod && nfJakeRdOnly() && typeof toast === "function") toast("Live TV uses the main connection", 3000);
+      } catch (eT) {}
+      return _spRd382.apply(this, arguments);
+    };
+  }
+  setInterval(function () {
+    try {
+      if (!P || !P.open || !P.vod || P.started) return;
+      if (typeof NF436 === "object" && NF436 && NF436.err) return;
+      if (!nfJakeRdOnly()) return;
+      var base = ""; try { base = nf422PxBase(); } catch (e) {}
+      if (!base || typeof getJSON !== "function") return;
+      getJSON(base + "/status", 2500).then(function (st) {
+        try {
+          if (!st || !st.jake_rdonly || !st.jake_rdonly.blocked) return;
+          if (!P.open || P.started || (NF436 && NF436.err)) return;
+          var rid = (String(st.jake_rdonly.path || "").match(/\/([^\/]+)$/) || [])[1] || "";
+          var curR = String((P.urls && P.urls[0]) || P.curURL || ""); if (rid && curR.indexOf(rid) < 0) return;
+          var why = { t: "Not available on Real-Debrid right now", n: "Debrid only is on (Settings > Playback), so the IPTV provider was not used." };
+          try { pdiag("jake-rdonly-blocked", rid); } catch (e2) {}
+          ++PB.gen; clearTimeout(PB.rcT); clearTimeout(PB.prepT); stopMedia(); pbBadge(""); PB.tries = 0; P.dead = true;
+          try { osd("", "", false); } catch (e3) {}
+          NF436.err = why;
+          if (typeof n436Dialog === "function") n436Dialog({ kind: "err", title: why.t, sub: String(P.title || ""), note: why.n, btns: [{ t: "Retry", f: function () { if (typeof n436Retry === "function") n436Retry(); } }, { t: "Back", f: function () { if (typeof n436ErrBack === "function") n436ErrBack(); } }], sel: 0 });
+        } catch (e4) {}
+      }, function () {});
+    } catch (e) {}
+  }, 2000);
 }
