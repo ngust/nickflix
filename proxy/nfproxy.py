@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
-VERSION = "4.27.0"
+VERSION = "4.28.0"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -110,7 +110,7 @@ CFG = {
     "host_cooldown": float(env("NF_HOST_COOLDOWN", "360")),     # 4.22.0: seconds to skip a timed-out/failed host before retrying it
     "failover_timeout": float(env("NF_FAILOVER_TIMEOUT", "6")), # 4.22.0: connect/header timeout when backup hosts are configured
     "rd_token": env("NF_RD_TOKEN", ""),                         # 4.23.0: Real-Debrid API private token (never logged/committed)
-    "rd_timeout": float(env("NF_RD_TIMEOUT", "9")),             # 4.25.0: max seconds to resolve a title on Real-Debrid before falling back (was 5)
+    "rd_timeout": float(env("NF_RD_TIMEOUT", "15")),             # 4.25.0: max seconds to resolve a title on Real-Debrid before falling back (was 5)
     "rd_ttl": float(env("NF_RD_TTL", "7200")),                  # 4.23.0: seconds to cache resolved Real-Debrid direct CDN URLs in RAM
     "rd_max_gb": float(env("NF_RD_MAX_GB", "25")),              # 4.23.0: skip multi-GB remuxes larger than this
     "rd_api": env("NF_RD_API", "https://api.real-debrid.com/rest/1.0").rstrip("/"),
@@ -631,6 +631,7 @@ class Live:
     def close(self):
         self.closed = True
         if self.task: self.task.cancel()
+        if self.tail_task: self.tail_task.cancel()
         if self.up: self.up.close()
         if hasattr(self.ring, "reset"): self.ring.reset()
         else: self.ring.buf.reset(self.ring.buf.end)   # 4.18.1: release the ring now
@@ -821,7 +822,7 @@ async def serve_live(path, w, query="", cli=None):
 # ---------------------------------------------------------------- VOD read-ahead
 MB = 1048576
 HEAD_Z = 16 * MB    # 4.19.2: 16 MB (was 8) - the TV sometimes reads the head right up to 8 MB and a read past the zone was treated as a seek, which threw the playing window away. 4.19.1: AVPlay reads the container header (head) and index (tail) on every open, seek and recovery
-TAIL_Z = 4 * MB
+TAIL_Z = 6 * MB
 PINCACHE = {}   # 4.19.2: head/tail probe copies of the last title, kept after its window closes (pause > 20 s, stop and press play again)
 PINCACHE_TTL = 1800
 # ---------------------------------------------------------------- 4.20.0 VOD disk spool
@@ -1044,9 +1045,21 @@ def rd_parse_vod_path(path):
     return m.group(1), urllib.parse.unquote(m.group(2)), urllib.parse.unquote(m.group(3)), m.group(4), m.group(5)
 
 def rd_backup_meta(kind, sid):
-    bk = bk_read()
-    keys = (bk or {}).get("keys") if isinstance(bk, dict) else None
-    if not isinstance(keys, dict): return None
+    bks = [bk_read()]
+    try:
+        parent = os.path.dirname(CFG["backup_dir"])
+        for dn in os.listdir(parent):
+            if dn.startswith("profiles-"):
+                b2 = bk_read("latest.json", bdir=os.path.join(parent, dn))
+                if isinstance(b2, dict): bks.append(b2)
+    except Exception: pass
+    keys = {}
+    for bk in bks:
+        ks = (bk or {}).get("keys") if isinstance(bk, dict) else None
+        if isinstance(ks, dict):
+            for k_, v_ in ks.items():
+                if k_ not in keys: keys[k_] = v_
+    if not keys: return None
     sid_s = str(sid)
     for k, v in keys.items():
         if not k.startswith("nf_p_"): continue
@@ -1114,7 +1127,7 @@ def rd_xtream_meta(kind, u, p, sid, series_id=None, timeout=2.5):
                     break
     return out if (out["title"] or out["imdb"]) else None
 
-def rd_select_candidates(streams, max_gb=None, is_series=False):
+def rd_select_candidates(streams, max_gb=None, is_series=False, low_power=False):
     if max_gb is None: max_gb = CFG["rd_max_gb"]
     min_gb = 0.12 if is_series else 0.3
     out = []
@@ -1141,14 +1154,29 @@ def rd_select_candidates(streams, max_gb=None, is_series=False):
         is_4k = ("2160p" in low) or ("4k" in low)
         is_720 = "720p" in low
         if not (is_1080 or is_4k or is_720): continue
-        sc = (100.0 if is_1080 else (85.0 if is_4k else 45.0))
-        sc += min(seeds, 100) * 0.45
-        target_gb = 3.0 if is_series else 6.0
-        sc -= abs(sz_gb - target_gb) * 1.8
-        if ".mp4" in low or "mp4" in low: sc += 10.0
-        if any(k in low for k in ("web-dl", "webdl", "webrip", "bluray", "brrip")): sc += 8.0
-        if any(k in low for k in ("x264", "h264", "h.264", "x265", "hevc", "h265", "h.265")): sc += 6.0
-        if "remux" in low: sc -= 35.0
+        if low_power:
+            # 4.28.0: 2016 Tizen 2.4 / Wi-Fi friendly profile: prefer <= 1080p H.264/MP4 at moderate bitrate, avoid 4K/HEVC/10-bit/remux
+            sc = (100.0 if is_1080 else (88.0 if is_720 else -90.0))
+            sc += min(seeds, 100) * 0.40
+            target_gb = 0.8 if is_series else 2.2
+            sc -= abs(sz_gb - target_gb) * 4.0
+            lp_cap = 1.8 if is_series else 4.5
+            if sz_gb > lp_cap: sc -= (sz_gb - lp_cap) * 18.0
+            if ".mp4" in low or "mp4" in low: sc += 28.0
+            if any(k in low for k in ("x264", "h264", "h.264", "avc")): sc += 28.0
+            if any(k in low for k in ("x265", "hevc", "h265", "h.265")): sc -= 40.0
+            if any(k in low for k in ("10bit", "10-bit", "hdr", "hdr10", "atmos", "truehd", "dts-hd")): sc -= 25.0
+            if any(k in low for k in ("web-dl", "webdl", "webrip", "bluray", "brrip")): sc += 8.0
+            if "remux" in low: sc -= 90.0
+        else:
+            sc = (100.0 if is_1080 else (85.0 if is_4k else 45.0))
+            sc += min(seeds, 100) * 0.45
+            target_gb = 3.0 if is_series else 6.0
+            sc -= abs(sz_gb - target_gb) * 1.8
+            if ".mp4" in low or "mp4" in low: sc += 10.0
+            if any(k in low for k in ("web-dl", "webdl", "webrip", "bluray", "brrip")): sc += 8.0
+            if any(k in low for k in ("x264", "h264", "h.264", "x265", "hevc", "h265", "h.265")): sc += 6.0
+            if "remux" in low: sc -= 35.0
         res = "2160p" if is_4k else ("1080p" if is_1080 else "720p")
         kind = "remux" if "remux" in low else ("bluray" if any(k in low for k in ("bluray", "blu-ray", "brrip", "bdrip")) else ("web" if any(k in low for k in ("web-dl", "webdl", "webrip", "web")) else "other"))
         out.append({"score": sc, "infoHash": ih, "fileIdx": s.get("fileIdx"), "sz_gb": sz_gb, "seeds": seeds, "res": res, "kind": kind})
@@ -1218,7 +1246,7 @@ def rd_delete_quiet(tid, timeout=2.0):
     try: rd_api_call("DELETE", "/torrents/delete/" + str(tid), timeout=timeout)
     except Exception: pass
 
-def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, deadline=None):
+def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, deadline=None, low_power=False):
     if not CFG["rd_token"] or not imdb_id: return None
     if deadline is None: deadline = now() + CFG["rd_timeout"]
     def rem(): return max(0.4, deadline - now())
@@ -1234,7 +1262,7 @@ def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, dea
     except Exception as e:
         pdiag("debrid: torrentio error for %s: %s" % (imdb_id, err(e)))
         return None
-    cands = rd_select_candidates((d or {}).get("streams"), is_series=is_series)
+    cands = rd_select_candidates((d or {}).get("streams"), is_series=is_series, low_power=low_power)
     n_all = len(cands)
     cands = [c for c in cands if not rd_451_cached(c["infoHash"])]
     if n_all != len(cands):
@@ -1305,7 +1333,7 @@ def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, dea
     if cands: pdiag("debrid: no playable Real-Debrid candidate for %s after %d attempt(s)" % (imdb_id, tries))
     return None
 
-def rd_resolve_vod_sync(path, meta_hint=None, timeout=None):
+def rd_resolve_vod_sync(path, meta_hint=None, timeout=None, low_power=False):
     if not CFG["rd_token"]: return None
     parsed = rd_parse_vod_path(path)
     if not parsed: return None
@@ -1362,9 +1390,10 @@ def rd_resolve_vod_sync(path, meta_hint=None, timeout=None):
         RD_META[mk] = {"title": title, "year": year, "imdb": imdb, "season": meta.get("season"), "episode": meta.get("episode"), "expires": now() + 86400}
     if not imdb:
         RD["misses"] += 1; RD["last_title"] = title or rpath; RD["last_source"] = "upstream"
+        pdiag("debrid: miss no-imdb for %s (title=%r s=%r e=%r)" % (rpath, title[:40], meta.get("season"), meta.get("episode")))
         RD_NEG[rpath] = now() + 300
         return None
-    res = rd_resolve_imdb_sync(kind, imdb, title=title, season=meta.get("season"), episode=meta.get("episode"), deadline=deadline)
+    res = rd_resolve_imdb_sync(kind, imdb, title=title, season=meta.get("season"), episode=meta.get("episode"), deadline=deadline, low_power=low_power)
     if res:
         RD_CACHE[rpath] = res
         RD["hits"] += 1; RD["last_title"] = res.get("title") or title; RD["last_source"] = "real-debrid"
@@ -1374,11 +1403,11 @@ def rd_resolve_vod_sync(path, meta_hint=None, timeout=None):
     RD_NEG[rpath] = now() + 300
     return None
 
-async def rd_resolve_vod(path, meta_hint=None):
+async def rd_resolve_vod(path, meta_hint=None, low_power=False):
     if not CFG["rd_token"]: return None
     loop = asyncio.get_running_loop()
     try:
-        return await asyncio.wait_for(loop.run_in_executor(None, rd_resolve_vod_sync, path, meta_hint, CFG["rd_timeout"]), timeout=CFG["rd_timeout"] + 0.5)
+        return await asyncio.wait_for(loop.run_in_executor(None, rd_resolve_vod_sync, path, meta_hint, CFG["rd_timeout"], low_power), timeout=CFG["rd_timeout"] + 0.5)
     except asyncio.TimeoutError:
         RD["misses"] += 1; RD["fallbacks"] += 1; RD["last_source"] = "upstream"
         pdiag("debrid: timed out (%.1fs) for %s -> falling back to upstream" % (CFG["rd_timeout"], redact(path)))
@@ -1409,6 +1438,7 @@ class Vod:
         self.sp = None; self.fails = 0; self.fail_t0 = 0.0; self.last_data = 0.0; self.br = 0.0   # 4.20.0
         self.err_at = 0.0; self.up_rate = 0.0; self.up_t = 0.0; self.up_b = 0; self.pins = []; self.cl = {}; self.head_done = False; self.detours = 0; self.pin_hits = 0; self.host = host_pick(); self.zero = 0; self.nofile = 0; self.detouring = 0
         self.rd_url = None; self.rd_ctype = None; self.rd_title = ""; self.source = "upstream"; self.rd_fails = 0   # 4.23.0
+        self.tail_task = None; self.tail_started = False   # 4.28.0: parallel MKV/MP4 tail prefetch on RD
     # 4.18.1: the read-ahead window is fixed 256 KB blocks (Blocks): no big copies (4.17.1) and no heap fragmentation.
     def sp_on(self): return self.sp is not None and not self.sp.bad
     def sp_has(self, o): return self.sp_on() and self.sp.has(o)
@@ -1469,7 +1499,7 @@ class Vod:
             self.close()
             if STATE["vod_sec"] is self: STATE["vod_sec"] = None
     async def resolve_debrid(self, meta_hint=None):
-        res = await rd_resolve_vod(self.path, meta_hint=meta_hint)
+        res = await rd_resolve_vod(self.path, meta_hint=meta_hint, low_power=(not self.owner_primary))
         if res and res.get("url"):
             self.rd_url = res["url"]; self.rd_ctype = res.get("ctype") or "video/mp4"
             self.rd_title = res.get("title") or ""; self.source = "real-debrid"
@@ -1529,7 +1559,7 @@ class Vod:
         if o < HEAD_Z: return HEAD_Z - o
         if self.size and o >= self.size - TAIL_Z: return self.size - o
         return 0
-    def valuable(self): return self.we - self.ws >= 3 * MB   # a real playback window (not just a probe's few KB)
+    def valuable(self): return (self.we - self.ws >= 3 * MB) and not (self.size and self.ws >= self.size - TAIL_Z)
     def harvest(self):
         """copy the head / tail parts of the window into pins before the window moves or is trimmed away"""
         if self.sp_on(): return   # 4.20.0: the spool already holds them
@@ -1554,17 +1584,60 @@ class Vod:
         if self.task: self.task.cancel()
         if self.up: self.up.close(); self.up = None
         return was
+    async def _stop_task(self):
+        """4.28.0: cancel and await the old upstream task so two provider connections never overlap (prevents HTTP 458)"""
+        t = self.task; self.task = None
+        had = (t is not None and not t.done()) or (self.up is not None)
+        if t and not t.done(): t.cancel()
+        if self.up: self.up.close(); self.up = None
+        if t:
+            try: await asyncio.wait_for(asyncio.shield(t), timeout=1.5)
+            except BaseException: pass
+        return had
+    def _maybe_prefetch_tail(self):
+        """4.28.0: on RD (parallel-safe CDN), prefetch last TAIL_Z bytes of MKV/MP4 in parallel with head so Cues/moov seek is instant"""
+        if self.tail_started or self.closed or not self.rd_url or not self.size: return
+        if self.size <= HEAD_Z + TAIL_Z: return
+        if not self.path.lower().endswith((".mkv", ".mp4", ".m4v", ".mov")): return
+        tail_off = self.size - TAIL_Z
+        if self.pin_get(tail_off, 1) is not None or self.sp_has(tail_off):
+            self.tail_started = True; return
+        self.tail_started = True
+        self.tail_task = asyncio.ensure_future(self._prefetch_tail(tail_off, TAIL_Z))
+    async def _prefetch_tail(self, off, n):
+        t0 = now(); up = None
+        try:
+            up = await Upstream().open(self.rd_url, rng=off, timeout=10)
+            if up.status not in (200, 206): return
+            got = bytearray()
+            while len(got) < n and not self.closed:
+                d = await up.read(CHUNK, 8.0)
+                if not d: break
+                got += d
+            if got and not self.closed:
+                self.pin_add(off, bytes(got[:n]))
+                pdiag("vod tail prefetch %.2f-%.2f MB pinned in %.2fs (rd)" % (off / MB, (off + len(got)) / MB, now() - t0))
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            pdiag("vod tail prefetch failed:", err(e))
+        finally:
+            if up: up.close()
     def resume_up(self):
         if self.closed or self.size is None or self.we >= self.size: return
         if self.task is None or self.task.done(): self.task = asyncio.ensure_future(self.run())
     async def detour(self, off, n):
         """4.19.1: fetch [off, off+n) for a head/tail probe WITHOUT touching the read-ahead window. The account allows one
         provider connection, so the window's upstream is paused meanwhile and resumed at the exact byte afterwards."""
+        if self.rd_url and self.size and off >= self.size - TAIL_Z and self.tail_task and not self.tail_task.done():
+            try: await asyncio.wait_for(asyncio.shield(self.tail_task), timeout=8.0)
+            except BaseException: pass
+            if self.pin_get(off, 1) is not None: return
         self.detours += 1; STATS["vod_detours"] += 1
         if self.size and off >= self.size - TAIL_Z and off >= HEAD_Z: off = self.size - TAIL_Z; n = TAIL_Z   # tail probe: take the whole tail zone once, later probes at any offset in it hit
-        n = max(1, min(n, 6 * MB)); was = self.pause_up(); t0 = now(); self.detouring += 1
+        n = max(1, min(n, TAIL_Z)); was = await self._stop_task(); t0 = now(); self.detouring += 1
         try:
-            if was: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.4"))))
+            if was and not self.rd_url: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.6"))))
             up = await Upstream().open(self.url_now(), rng=off)   # open-ended on purpose: the provider paces a closed range at real time (8 MB took 7-40 s) but bursts an open one; we just stop reading after n bytes
             try:
                 if up.status != 206 and off != 0: raise IOError("provider ignores Range")
@@ -1582,12 +1655,10 @@ class Vod:
             if was: await asyncio.sleep(0.3)
             self.resume_up(); self.detouring -= 1
     async def start(self, off):
-        had = self.up is not None
         self.harvest()
-        if self.task: self.task.cancel()
-        if self.up: self.up.close(); self.up = None
+        had = await self._stop_task()
         self.restarts += 1; STATS["vod_restarts"] += 1; self.last_start = now()
-        if had: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.4"))))   # let the provider see the close first (1 connection)
+        if had and not self.rd_url: await asyncio.sleep(min(CFG["gap"], float(env("NF_SEEK_GAP", "0.6"))))   # 4.28.0: let provider close old socket (1 connection)
         at = off
         if self.sp_has(off): at = self.sp.run_end(off)   # 4.20.0: bytes already on disk - the provider continues after them
         self.reset(at); self.want = off; self.err = None; self.cl = {}
@@ -1615,6 +1686,7 @@ class Vod:
                         self.pins = []   # 4.19.2: cached probe copies belong to a different file
                         if self.sp_on(): self.sp.reset(); pdiag("vod spool: provider file changed size, spool cleared")
                     self.size = nsz
+                    self._maybe_prefetch_tail()
                 skip = None
                 while not self.closed:
                     ahead = self.we - self.want; ahead_cap = self.ahead_cap()
@@ -1671,10 +1743,21 @@ class Vod:
                         try: del_sp.close(); spool_rm(del_sp.key)
                         except Exception: pass
                     pdiag("vod", redact(self.path), "unavailable at the provider (no file after 3 tries) - telling the TV"); self.notify(); return
-                if not self.rd_url and len(host_list()) > 1 and self.zero >= 1 and (transient_err(e) or (self.zero >= 2 and self.zero % 2 == 0)):   # 4.22.0: rotate sticky active host and cool down the failing host
+                es = str(e)
+                is_458 = "HTTP 458" in es
+                is_429 = "HTTP 429" in es
+                if (is_458 or is_429) and self.clients <= 0:
+                    pdiag("vod %s stopping background retries on %s (no clients)" % (redact(self.path), "458" if is_458 else "429"))
+                    return
+                if not self.rd_url and len(host_list()) > 1 and self.zero >= 1 and ((not is_458 and not is_429 and transient_err(e)) or (is_458 and fails >= 3 and fails % 3 == 0) or (is_429 and self.zero >= 2 and self.zero % 2 == 0)):
                     self.host = host_mark_bad(self.host, err(e))
-                # 4.19.1: no data at all = provider-side trouble; do not hammer it (every failed open used to come 0.2-8 s apart)
-                await asyncio.sleep(max(backoff[min(fails - 1, len(backoff) - 1)], min(2.0 * self.zero, 6.0) if self.zero >= 2 else 0))
+                if is_458:
+                    wait_s = min(12.0, 2.5 * fails)
+                elif is_429:
+                    wait_s = min(20.0, 3.5 * fails)
+                else:
+                    wait_s = max(backoff[min(fails - 1, len(backoff) - 1)], min(2.0 * self.zero, 6.0) if self.zero >= 2 else 0)
+                await asyncio.sleep(wait_s)
     def close(self):
         self.closed = True
         if self.task: self.task.cancel()
@@ -1691,10 +1774,28 @@ class Vod:
         self.pins = []
         self.notify()
 
-async def serve_vod(path, headers, w, r=None, cli=None):
+def _vod_meta_hint(query):
+    if not query: return None
+    qs = urllib.parse.parse_qs(query, keep_blank_values=False)
+    mh = {}
+    if qs.get("nf_t"): mh["title"] = qs["nf_t"][0][:140]
+    if qs.get("nf_im"): mh["imdb"] = qs["nf_im"][0][:32]
+    if qs.get("nf_y"):
+        try: mh["year"] = int(qs["nf_y"][0][:4])
+        except Exception: pass
+    if qs.get("nf_s"):
+        try: mh["season"] = int(qs["nf_s"][0])
+        except Exception: pass
+    if qs.get("nf_e"):
+        try: mh["episode"] = int(qs["nf_e"][0])
+        except Exception: pass
+    return mh or None
+
+async def serve_vod(path, headers, w, r=None, cli=None, query=""):
     is_primary = (not cli) or cli["primary"]
     owner = (cli["id"] if cli else "main")
     state_key = "vod" if is_primary else "vod_sec"
+    meta_hint = _vod_meta_hint(query)
     m = re.match(r"bytes=(\d*)-(\d*)", headers.get("range", ""))
     off = int(m.group(1)) if m and m.group(1) else 0
     endreq = int(m.group(2)) if m and m.group(2) else None
@@ -1718,19 +1819,27 @@ async def serve_vod(path, headers, w, r=None, cli=None):
                 if is_primary:
                     await stop_all("switch to vod " + redact(path), for_primary=True)
                     V2 = Vod(path, owner=owner, owner_primary=True); STATE["vod"] = V2; V2.sp_attach()
-                    if CFG["rd_token"] and not (V2.sp_on() and V2.size and V2.sp.run_end(0) >= V2.size):
-                        await V2.resolve_debrid()
+                    has_spool = bool(V2.sp_on() and V2.size and V2.sp.run_end(0) >= min(V2.size, 50 * MB))
+                    if CFG["rd_token"] and not has_spool:
+                        if await V2.resolve_debrid(meta_hint=meta_hint):
+                            if V2.sp_on() and V2.sp.stored() > 0: V2.sp.reset(); V2.size = None
                 else:
-                    # 4.27.0: Secondary VOD prefers iBoostv when slot is free, else Real-Debrid (never preempts primary)
-                    if primary_slot_busy():
-                        V2 = Vod(path, owner=owner, owner_primary=False)
-                        ok = await V2.resolve_debrid() if CFG["rd_token"] else False
-                        if not ok:
-                            V2.close()
-                            reply_slot_busy(w, owner, path); return
+                    # 4.28.0: Secondary VOD uses existing disk spool (>=50MB) first, else tries Real-Debrid FIRST, then falls back to provider if slot is free
+                    V2 = Vod(path, owner=owner, owner_primary=False); V2.sp_attach()
+                    has_spool = bool(V2.sp_on() and V2.size and V2.sp.run_end(0) >= min(V2.size, 50 * MB))
+                    fully_spooled = bool(V2.sp_on() and V2.size and V2.sp.run_end(0) >= V2.size)
+                    rd_ok = False
+                    if CFG["rd_token"] and not has_spool:
+                        rd_ok = await V2.resolve_debrid(meta_hint=meta_hint)
+                        if rd_ok and V2.sp_on() and V2.sp.stored() > 0:
+                            V2.sp.reset(); V2.size = None
+                    if rd_ok or fully_spooled or has_spool:
                         if STATE["vod_sec"] and not STATE["vod_sec"].closed:
                             STATE["vod_sec"].close()
                         STATE["vod_sec"] = V2
+                    elif primary_slot_busy():
+                        V2.close()
+                        reply_slot_busy(w, owner, path); return
                     else:
                         had = False
                         if STATE["vod_sec"] and not STATE["vod_sec"].closed:
@@ -1743,8 +1852,8 @@ async def serve_vod(path, headers, w, r=None, cli=None):
                             if await dl_stop_job(dl_job, "paused for secondary vod"): had = True
                         if had:
                             log("upstream closed: secondary vod", redact(path)); await asyncio.sleep(CFG["gap"])
-                        V2 = Vod(path, owner=owner, owner_primary=False); STATE["vod_sec"] = V2; V2.sp_attach()
-                        V2.source = "upstream"   # secondary prefers iBoostv when free
+                        STATE["vod_sec"] = V2
+                        V2.source = "upstream"
                 pc = PINCACHE.pop(path, None)
                 if pc and now() - pc[0] < PINCACHE_TTL and pc[2] and off < pc[2]:
                     V2.pins = list(pc[1]); V2.size = pc[2]; V2.ctype = pc[3]
@@ -1765,8 +1874,8 @@ async def serve_vod(path, headers, w, r=None, cli=None):
                 STATS["dead_title_hits"] = STATS.get("dead_title_hits", 0) + 1
             elif not V.near(off) and V.pin_get(off, 1) is None and not V.sp_has(off):
                 z = V.zone(off)
-                if z and V.valuable():
-                    await V.detour(off, z)   # probe: keep the window
+                if z and (V.valuable() or (V.ws == 0 and V.size and off >= V.size - TAIL_Z)):
+                    await V.detour(off, z)   # probe: keep the window (never kill byte-0 on tail probe)
                 elif V.seq == myseq:
                     pdiag("vod seek to %.1f MB outside window %.1f-%.1f MB: restart upstream" % (off / MB, V.ws / MB, V.we / MB))
                     await V.start(off)   # seek outside the window: restart the single upstream at the new offset
@@ -1792,14 +1901,22 @@ async def serve_vod(path, headers, w, r=None, cli=None):
         n = last - off + 1
         if m: hdr = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\n" % (off, last, V.size)
         else: hdr = "HTTP/1.1 200 OK\r\n"
-        w.write((hdr + "Content-Type: %s\r\nContent-Length: %d\r\nAccept-Ranges: bytes\r\nX-NF-Source: %s\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: X-NF-Source\r\nConnection: close\r\n\r\n" % (V.ctype, n, V.source)).encode())
+        w.write((hdr + "Content-Type: %s\r\nContent-Length: %d\r\nAccept-Ranges: bytes\r\nX-NF-Source: %s\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: X-NF-Source\r\nConnection: %s\r\n\r\n" % (V.ctype, n, V.source, "keep-alive" if getattr(w, "_nf_want_ka", False) else "close")).encode())
         pos = off; quiet = now(); wait0 = None; nodetour = 0.0
+        chunk = (1024 * 1024) if endreq is None else BLK
+        first_byte = None
+        peer = ""
+        try:
+            pn = w.get_extra_info("peername"); peer = pn[0] if pn else ""
+        except Exception:
+            pass
         while pos <= last and not V.closed and not getattr(V, "preempted", False):
-            d = V.get(pos, min(BLK, last + 1 - pos)) if (V.ws <= pos < V.we or V.sp_has(pos)) else b""
+            d = V.get(pos, min(chunk, last + 1 - pos)) if (V.ws <= pos < V.we or V.sp_has(pos)) else b""
             if d:
                 if wait0 is not None:
                     st = now() - wait0; wait0 = None; cs["starve"] = max(cs["starve"], st)
                     if st > 1.5: pdiag("vod client waited %.1fs for data at %.1f MB (window %.1f-%.1f MB)" % (st, pos / MB, V.ws / MB, V.we / MB))
+                if first_byte is None: first_byte = now()
                 w.write(d); pos += len(d); V.sent += len(d); cs["sent"] += len(d); quiet = now(); V.note(myseq, pos, len(d))
                 t1 = now(); await w.drain(); dd = now() - t1
                 if dd > cs["drain"]: cs["drain"] = dd
@@ -1812,7 +1929,8 @@ async def serve_vod(path, headers, w, r=None, cli=None):
             if wait0 is None: wait0 = now()
             if pos < V.ws or pos > V.we + 2 * MB + int(V.intake_rate) or (not V.feeding() and not V.detouring):   # window is elsewhere (or nothing is feeding it)
                 z = V.zone(pos)
-                if z and V.valuable() and now() > nodetour:   # probe read past its pinned copy: side fetch again, window stays
+                is_tail_probe = bool(V.size and pos >= V.size - TAIL_Z and V.ws == 0 and V.we >= 512 * 1024)
+                if z and (V.valuable() or is_tail_probe) and now() > nodetour:   # probe read past its pinned copy: side fetch again, window stays
                     await asyncio.sleep(0.3)   # a probe that was only reading a little has usually closed by now (the proxy runs ahead of it by the socket buffers)
                     if r is not None and r.at_eof(): break
                     if V.pin_get(pos, 1) is not None or V.near(pos): continue
@@ -1840,6 +1958,24 @@ async def serve_vod(path, headers, w, r=None, cli=None):
             dur = 0; cs = {"off": 0, "sent": 0, "pin": 0, "starve": 0, "drain": 0, "why": "early"}
         if dur > 3 or cs["sent"] > MB:
             log("vod client %s off=%.1fMB served=%.1fMB (+%.1fMB probe copy) in %.1fs, longest wait %.1fs, longest send block %.1fs, ended: %s" % (redact(path), cs["off"] / MB, cs["sent"] / MB, cs["pin"] / MB, dur, cs["starve"], cs["drain"], cs["why"]))
+        try:
+            want = bool(getattr(w, "_nf_want_ka", False))
+            body_n = (last - off + 1) if "last" in locals() and last >= off else 0
+            got = cs.get("sent", 0) + cs.get("pin", 0)
+            if want and body_n > 0 and got >= body_n and not w.is_closing():
+                w._nf_reuse = True
+            ttfb = (first_byte - cs["t0"]) if "first_byte" in locals() and first_byte is not None else -1.0
+            who = ""
+            try:
+                who = peer if "peer" in locals() else ""
+            except Exception:
+                who = ""
+            if str(who).endswith(".79") or (cli and cli.get("id") == "jake"):
+                log("vod range %s conn=%d %s conn=%s range=%s off=%d len=%d sent=%d ttfb=%.3fs total=%.3fs reuse=%s ended=%s" % (
+                    who, getattr(w, "_nf_conn", 0), getattr(w, "_nf_ver", "?"), headers.get("connection", "-"),
+                    headers.get("range", "-"), off, body_n, got, ttfb, dur, bool(getattr(w, "_nf_reuse", False)), cs.get("why")))
+        except Exception as e:
+            if CFG["log"] == "debug": log("vod ka:", e)
 
 # ---------------------------------------------------------------- 4.12 profile backup
 BK_KEY = re.compile(r"^nf_[A-Za-z0-9_]{1,80}$")
@@ -3559,17 +3695,48 @@ yt_auth_load()
 # ---------------------------------------------------------------- HTTP front
 async def handle(r, w):
     tune(w)
+    w._nf_reuse = False
+    w._nf_conn = 0
     try:
-        line = await asyncio.wait_for(r.readline(), 15)
+        while True:
+            w._nf_reuse = False
+            w._nf_conn += 1
+            keep = await _handle_one(r, w)
+            if not keep or w.is_closing():
+                break
+    except Exception as e:
+        if CFG["log"] == "debug": log("handler error:", e)
+    finally:
+        try: w.close()
+        except Exception: pass
+
+async def _handle_one(r, w):
+    """One HTTP request. Returns True when the VOD response finished and the client may reuse this TCP connection."""
+    try:
+        idle = 20 if getattr(w, "_nf_conn", 1) > 1 else 15
+        line = await asyncio.wait_for(r.readline(), idle)
+        if not line:
+            return False
         parts = line.decode("latin-1").split()
-        if len(parts) < 2: return
+        if len(parts) < 2: return False
         meth, target = parts[0], parts[1]
+        ver = parts[2] if len(parts) > 2 else "HTTP/1.0"
         headers = {}
         while True:
             l = await asyncio.wait_for(r.readline(), 15)
             if not l or l in (b"\r\n", b"\n"): break
             k, _, v = l.decode("latin-1").partition(":"); headers[k.strip().lower()] = v.strip()
         path = urllib.parse.urlsplit(target).path
+        conn_h = headers.get("connection", "").lower()
+        # 4.27.1: reuse the TCP connection unless the client asked to close.
+        # HTTP/1.1 defaults to keep-alive; HTTP/1.0 only if it asked for keep-alive.
+        if "close" in conn_h:
+            w._nf_want_ka = False
+        elif ver.upper().startswith("HTTP/1.1"):
+            w._nf_want_ka = True
+        else:
+            w._nf_want_ka = False  # 4.28.0: RFC 1945 HTTP/1.0 without Connection: keep-alive expects FIN at EOF (Tizen 2.4 AVPlay hangs 5s waiting for FIN if kept open!)
+        w._nf_ver = ver
         if path == "/health":
             body = b"ok"; w.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" + body); return
         if path == "/status":
@@ -3644,12 +3811,13 @@ async def handle(r, w):
         q_str = urllib.parse.urlsplit(target).query
         cli = client_info(w, headers, q_str)
         if path.startswith("/live/"): await serve_live(path, w, q_str, cli=cli)
-        else: await serve_vod(path, headers, w, r, cli=cli)
+        else: await serve_vod(path, headers, w, r, cli=cli, query=q_str)
+        return bool(getattr(w, "_nf_reuse", False))
+    except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, OSError):
+        return False
     except Exception as e:
-        if CFG["log"] == "debug": log("handler error:", e)
-    finally:
-        try: w.close()
-        except Exception: pass
+        log("handler error:", type(e).__name__, e)
+        return False
 
 def vod_state(V, ahead):
     """4.20.0: what the proxy is doing for the TV, in one word, plus the numbers the app's loaders show"""

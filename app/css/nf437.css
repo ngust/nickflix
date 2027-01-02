@@ -1,44 +1,219 @@
-/* NickFlix 4.37.0: low-power mode auto-enabled on Tizen < 3 (e.g. 2016 UN55KU6270) */
+/* NickFlix 4.37.0-4.38.0: low-power & Tizen 2.4 layout fixes (auto-enabled on Tizen < 3, e.g. 2016 UN55KU6270) */
 html.nf-lowpower *,
 html.nf-lowpower *::before,
 html.nf-lowpower *::after {
-  animation-duration: 0.001ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.001ms !important;
+  animation: none !important;
+  -webkit-animation: none !important;
+  transition: none !important;
+  -webkit-transition: none !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  filter: none !important;
+  -webkit-filter: none !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
 }
 html.nf-lowpower .card,
 html.nf-lowpower .card.f,
 html.nf-lowpower .row-track,
 html.nf-lowpower .tab,
-html.nf-lowpower .btn {
-  box-shadow: none !important;
+html.nf-lowpower .btn,
+html.nf-lowpower #scroller {
   will-change: auto !important;
 }
+html.nf-lowpower .card.f,
+html.nf-lowpower .btn.f,
+html.nf-lowpower #details.d424 .d-info > .d-line > .btn.f {
+  transform: none !important;
+  -webkit-transform: none !important;
+}
 html.nf-lowpower .splash-bar div {
-  animation: none !important;
   width: 60% !important;
 }
 
-/* 4.37.1 low-power: drop expensive paint effects on Tizen < 3 */
-html.nf-lowpower * { filter: none !important; -webkit-filter: none !important; text-shadow: none !important; }
-html.nf-lowpower * { box-shadow: none !important; }
-html.nf-lowpower #hero-bg, html.nf-lowpower .d-bg, html.nf-lowpower .hero-shade { transition: none !important; }
-
-/* 4.37.1 low-power: no transitions or animations at all on Tizen < 3 */
-html.nf-lowpower *, html.nf-lowpower *::before, html.nf-lowpower *::after {
-  transition: none !important;
-  -webkit-transition: none !important;
-  animation: none !important;
-  -webkit-animation: none !important;
+/* Top nav: solid dark backdrop so scrolled content never bleeds through, single-row non-shrinking tabs */
+html.nf-lowpower #nav {
+  background: #0b0b0f !important;
+  z-index: 30 !important;
+}
+html.nf-lowpower #tabs .tab {
+  white-space: nowrap !important;
+  -webkit-flex-shrink: 0 !important;
+  flex-shrink: 0 !important;
+  font-size: 28px !important;
+  padding: 10px 18px !important;
 }
 
-/* 4.37.2 Tizen 2.4: keep clamped text from painting over the next line if line-clamp is ignored.
-   Heights match the existing clamp line counts, so the layout stays the same when clamp works. */
-html.nf-lowpower #hero-plot{max-height:118px;overflow:hidden}
-html.nf-lowpower .name{max-height:58px;overflow:hidden}
-html.nf-lowpower .d-plot{max-height:244px;overflow:hidden}
-html.nf-lowpower .d-cast{max-height:68px;overflow:hidden}
-html.nf-lowpower #lg .lg-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-html.nf-lowpower #lg .nf430-ctitle{overflow:hidden;max-height:60px}
+/* Hero: explicit heights/clamps and inline-block buttons so text never overflows or collides */
+html.nf-lowpower #hero-title {
+  font-size: 68px !important;
+  line-height: 1.12 !important;
+  max-height: 156px !important;
+  overflow: hidden !important;
+}
+html.nf-lowpower #hero-plot {
+  max-height: 118px !important;
+  overflow: hidden !important;
+}
+html.nf-lowpower .hero-btns {
+  display: block !important;
+  font-size: 0 !important;
+  white-space: nowrap !important;
+}
+html.nf-lowpower .hero-btns .btn {
+  display: inline-block !important;
+  vertical-align: middle !important;
+  font-size: 30px !important;
+  margin-right: 18px !important;
+  width: auto !important;
+}
+
+/* Rows & cards: clean clipping and ellipsis */
+html.nf-lowpower .rtitle {
+  max-width: 1776px !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+html.nf-lowpower .name {
+  max-height: 56px !important;
+  line-height: 1.25 !important;
+  overflow: hidden !important;
+  word-wrap: break-word !important;
+}
+html.nf-lowpower .ttx {
+  display: block !important;
+  max-height: 116px !important;
+  overflow: hidden !important;
+  line-height: 1.15 !important;
+  word-wrap: break-word !important;
+}
+
+/* Details page (4.38.0): fix flex-squished buttons, clipped title/cast/plot, and episode rows on old WebKit */
+html.nf-lowpower #details.d424 #d-body {
+  padding: 76px 90px 40px 90px !important;
+}
+html.nf-lowpower #details.d424 .d-info {
+  max-width: 1720px !important;
+  width: 1720px !important;
+}
+html.nf-lowpower #details.d424 .d-title {
+  font-size: 62px !important;
+  line-height: 1.18 !important;
+  max-height: 150px !important;
+  overflow: hidden !important;
+  margin-bottom: 12px !important;
+}
+html.nf-lowpower #details.d424 .d-plot {
+  font-size: 26px !important;
+  line-height: 1.4 !important;
+  max-height: 114px !important;
+  overflow: hidden !important;
+  margin: 8px 0 12px !important;
+}
+html.nf-lowpower #details.d424 .d-cast {
+  font-size: 22px !important;
+  line-height: 1.3 !important;
+  max-height: 30px !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  margin-bottom: 10px !important;
+}
+html.nf-lowpower #details.d424 .d-info > .d-line,
+html.nf-lowpower #details .d-line.dl-det-actions,
+html.nf-lowpower #details .d-line.n5-rl {
+  display: block !important;
+  white-space: normal !important;
+  font-size: 0 !important;
+  margin-top: 14px !important;
+}
+html.nf-lowpower #details.d424 .d-info > .d-line > .btn,
+html.nf-lowpower #details .d-line.dl-det-actions > .btn,
+html.nf-lowpower #details .d-line.n5-rl > .btn {
+  display: inline-block !important;
+  vertical-align: middle !important;
+  width: auto !important;
+  height: auto !important;
+  line-height: 1.2 !important;
+  padding: 14px 26px !important;
+  margin: 0 12px 10px 0 !important;
+  font-size: 26px !important;
+  white-space: nowrap !important;
+  -webkit-flex-shrink: 0 !important;
+  flex-shrink: 0 !important;
+}
+html.nf-lowpower #details.d424 .season {
+  display: inline-block !important;
+  vertical-align: middle !important;
+  margin: 0 12px 10px 0 !important;
+  -webkit-flex-shrink: 0 !important;
+  flex-shrink: 0 !important;
+}
+html.nf-lowpower #details.d424 .ep .et {
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  max-width: 1180px !important;
+}
+
+/* Live TV (#lg): prevent hint arrows overlapping list counts and clip event titles cleanly */
+html.nf-lowpower #lg .lg-name {
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+html.nf-lowpower #lg .lg-g,
+html.nf-lowpower #lg .lg-c {
+  padding-right: 44px !important;
+  box-sizing: border-box !important;
+}
+html.nf-lowpower #lg .lg-more {
+  right: 2px !important;
+  width: 28px !important;
+}
+html.nf-lowpower #lg .lg-hint {
+  top: 930px !important;
+}
+html.nf-lowpower #lg .lg-g .lg-more.dn,
+html.nf-lowpower #lg .lg-c .lg-more.dn {
+  top: 848px !important;
+}
+html.nf-lowpower #lg .nf430-ctitle {
+  display: block !important;
+  white-space: normal !important;
+  word-wrap: break-word !important;
+  overflow-wrap: break-word !important;
+  max-height: 60px !important;
+  overflow: hidden !important;
+  line-height: 1.22 !important;
+}
+html.nf-lowpower #lg .nf430-card * {
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+/* Downloads & Settings: keep hints clear of lists */
+html.nf-lowpower .dl-hint {
+  bottom: 6px !important;
+}
+html.nf-lowpower #dl-list,
+html.nf-lowpower .dl-list {
+  padding-bottom: 56px !important;
+}
+
+/* 4.38.0 polish: Live TV count badges & Downloads bottom hint clearance */
+html.nf-lowpower #lg .lg-cnt {
+  white-space: nowrap !important;
+  -webkit-flex-shrink: 0 !important;
+  flex-shrink: 0 !important;
+  overflow: visible !important;
+}
+html.nf-lowpower #downloads .dl-list,
+html.nf-lowpower #dl-list {
+  padding-bottom: 96px !important;
+}
+html.nf-lowpower .dl-hint {
+  background: #0b0b0f !important;
+  padding: 6px 12px !important;
+}

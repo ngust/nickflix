@@ -280,54 +280,198 @@ if (window.NF_TIZEN24_BUILD && typeof pbBufFor === "function") {
   };
 }
 
-/* 4.37.1: Jake's TV - fewer DOM nodes and less work per key.
-   Row windows keep 1 card before / 2 after the visible ones (was 3 / 5), and only rows r-1..r+2 stay rendered (was r-2..r+3).
-   Same layout: the extra cards were off-screen. */
+/* 4.38.0: Jake's TV (Tizen 2.4) lite render path.
+   Same visual layout, far cheaper per key:
+   - Only visible cards + 1 on each side per row (lo = off-1, hi = off+vis).
+   - Only rows r-1..r+1 stay rendered; ensureRowsSoon debounced to 240ms after key idle.
+   - Hide #hero when scrolled into rows (ty < -60) so hero never paints or overlaps behind #nav.
+   - Skip #hero-bg while in rows and debounce 450ms after key idle.
+   - 15s VOD stuck-start guard with Retry/Back dialog instead of sitting at 0 for 90s. */
 if (window.NF_TIZEN24_BUILD && typeof renderWindow === "function") {
   renderWindow = function (row) {
     var K = row.K, n = row.items.length;
     if (row.kind === "t" || row.kind === "e") row.off = Math.min(row.off, Math.max(0, n - K.vis));
-    var lo = Math.max(0, row.off - 1), hi = Math.min(n - 1, row.off + K.vis + 2), k;
-    for (k in row.rendered) { k = +k; if (k < lo || k > hi) { var e = row.rendered[k]; if (e.parentNode) e.parentNode.removeChild(e); delete row.rendered[k]; } }
-    var frag = document.createDocumentFragment();
-    for (k = lo; k <= hi; k++) if (!row.rendered[k]) { var c = anyCard(row, row.items[k], k); row.rendered[k] = c; frag.appendChild(c); }
-    row.track.appendChild(frag);
+    var lo = Math.max(0, row.off - 1), hi = Math.min(n - 1, row.off + K.vis), k;
+    for (k in row.rendered) {
+      k = +k;
+      if (k < lo || k > hi) {
+        var e = row.rendered[k];
+        if (e.parentNode) e.parentNode.removeChild(e);
+        delete row.rendered[k];
+      }
+    }
+    var frag = null;
+    for (k = lo; k <= hi; k++) {
+      if (!row.rendered[k]) {
+        if (!frag) frag = document.createDocumentFragment();
+        var c = anyCard(row, row.items[k], k);
+        row.rendered[k] = c;
+        frag.appendChild(c);
+      }
+    }
+    if (frag) row.track.appendChild(frag);
     row.lo = lo; row.hi = hi;
-    row.track.style.transform = "translateX(" + (-row.off * K.pitch) + "px)";
+    var tx = "translateX(" + (-row.off * K.pitch) + "px)";
+    row.track.style.webkitTransform = tx;
+    row.track.style.transform = tx;
   };
 }
 if (window.NF_TIZEN24_BUILD && typeof ensureRows === "function") {
-  var ensureRows4371 = ensureRows;
+  var ensureRows438 = ensureRows;
   ensureRows = function () {
     var rows = V.rows, r = V.r, i;
     for (i = 0; i < rows.length; i++) {
       var row = rows[i];
-      if ((i < r - 1 || i > r + 2) && row.hi >= row.lo) clearRow(row);
+      if ((i < r - 1 || i > r + 1) && row.hi >= row.lo) clearRow(row);
     }
-    return ensureRows4371.apply(this, arguments);
+    return ensureRows438.apply(this, arguments);
   };
 }
-/* hero backdrop: load after focus settles so a big image decode does not delay the key */
+if (window.NF_TIZEN24_BUILD && typeof ensureRowsSoon === "function") {
+  var _erT438 = null;
+  ensureRowsSoon = function () {
+    clearTimeout(_erT438);
+    _erT438 = setTimeout(function () {
+      _erT438 = null;
+      if (Date.now() - (window._t24LastKey || 0) < 180) { ensureRowsSoon(); return; }
+      ensureRows();
+    }, 240);
+  };
+}
+if (window.NF_TIZEN24_BUILD && typeof updateScroll === "function") {
+  var updateScroll438 = updateScroll;
+  updateScroll = function () {
+    var r = updateScroll438.apply(this, arguments);
+    try {
+      var ty = 0;
+      if (V.zone === "rows" && V.rows.length) {
+        var row = V.rows[V.r];
+        ty = Math.min(0, -(row.top - 120 - (V.view === "live" ? 84 : 0)));
+      }
+      var sc = $("scroller");
+      if (sc) sc.style.webkitTransform = "translateY(" + ty + "px)";
+      var h = $("hero");
+      if (h && !h.classList.contains("hidden")) {
+        var wantVis = ty < -60 ? "hidden" : "";
+        if (h.style.visibility !== wantVis) h.style.visibility = wantVis;
+      }
+      if (V.rows && V.rows.length) {
+        var hideAbove = (V.zone === "rows" && ty < -20) ? V.r : -1;
+        for (var ri = 0; ri < V.rows.length; ri++) {
+          var rowEl = V.rows[ri] && V.rows[ri].el;
+          if (!rowEl) continue;
+          var rVis = (hideAbove >= 0 && ri < hideAbove) ? "hidden" : "";
+          if (rowEl.style.visibility !== rVis) rowEl.style.visibility = rVis;
+        }
+      }
+    } catch (e) {}
+    return r;
+  };
+}
 if (window.NF_TIZEN24_BUILD && typeof setHeroBg === "function") {
-  var setHeroBg4371 = setHeroBg, heroBgT = null, heroBgWant = null;
+  var setHeroBg438 = setHeroBg, heroBgT = null, heroBgWant = null;
   setHeroBg = function (src) {
     heroBgWant = src;
     clearTimeout(heroBgT);
-    heroBgT = setTimeout(function () { heroBgT = null; try { setHeroBg4371(heroBgWant); } catch (e) {} }, 220);
+    if (typeof V !== "undefined" && V && V.zone === "rows") return;
+    heroBgT = setTimeout(function () {
+      heroBgT = null;
+      if (typeof V !== "undefined" && V && V.zone === "rows") return;
+      if (Date.now() - (window._t24LastKey || 0) < 250) { setHeroBg(heroBgWant); return; }
+      try { setHeroBg438(heroBgWant); } catch (e) {}
+    }, 450);
   };
 }
 
-/* 4.37.1: report which rows are on screen, so the TV can confirm Jake curation without the camera */
-if (window.NF_TIZEN24_BUILD) {
-  var _jrN = 0;
-  var _jrT = setInterval(function () {
-    _jrN++;
+/* 4.38.0: 15s VOD startup timeout on Tizen 2.4 with clear Retry/Back instead of sitting at 0 for 90s */
+if (window.NF_TIZEN24_BUILD && typeof NF436 === "object" && NF436) {
+  NF436.limit = 15000;
+  setInterval(function () {
     try {
-      if (window._t24Diag && typeof V !== "undefined" && V.rows) {
-        var names = V.rows.slice(0, 8).map(function (r) { return (r.spec && r.spec.title) || "?"; }).join(" | ");
-        _t24Diag("jake-rows view=" + V.view + " n=" + V.rows.length + " prof=" + ((typeof PF !== "undefined" && PF && PF.name) || "?") + " " + names);
+      if (!P || !P.open || !P.vod || P.started || NF436.err || NF436.checking) return;
+      if (!NF436.t0) return;
+      var elapsed = Date.now() - NF436.t0;
+      if (elapsed < 16000) return;
+      var t = 0;
+      try { if (P.useAV && window.webapis && webapis.avplay) t = webapis.avplay.getCurrentTime() || 0; } catch (e1) {}
+      if (t <= 0 && (Date.now() - (NF436.progAt || NF436.t0) >= 12000 || elapsed >= 22000)) {
+        if (typeof n436GiveUp === "function") n436GiveUp(NF436.px || null, false);
       }
     } catch (e) {}
-    if (_jrN >= 8) clearInterval(_jrT);
-  }, 6000);
+  }, 2000);
+}
+
+/* 4.38.0: lightweight one-shot bootstate + per-view jake-rows diag (no endless polling) */
+if (window.NF_TIZEN24_BUILD) {
+  setTimeout(function () {
+    try {
+      if (!window._t24Diag) return;
+      var splash = document.getElementById("splash");
+      var cm = (typeof cats !== "undefined" && cats.movies) ? cats.movies.length : -1;
+      var cs = (typeof cats !== "undefined" && cats.series) ? cats.series.length : -1;
+      _t24Diag("bootstate booted=" + (typeof booted !== "undefined" ? booted : "?") + " splash=" + (splash ? splash.className : "?") + " catsM=" + cm + " catsS=" + cs + " view=" + ((typeof V !== "undefined" && V && V.view) || "?") + " rows=" + ((typeof V !== "undefined" && V && V.rows) ? V.rows.length : -1));
+    } catch (e) {}
+  }, 10000);
+}
+
+/* 4.38.0: pass title/year/imdb/season/episode query hints on proxy VOD URLs (after pxWrap) so Real-Debrid resolves immediately */
+if (window.NF_TIZEN24_BUILD && typeof pxRewrite === "function") {
+  var _pxRewrite438 = pxRewrite;
+  function nf438MetaUrl(u) {
+    try {
+      u = String(u || "");
+      if (!/:8765\/(movie|series)\//.test(u) || /[?&]nf_t=/.test(u)) return u;
+      var it = (typeof P !== "undefined" && P && P.item) ? P.item : null;
+      var ep = (typeof P !== "undefined" && P && P.ep) ? P.ep : null;
+      if (!it && typeof D !== "undefined" && D && D.item) it = D.item;
+      if (!it) return u;
+      var qs = [];
+      if (it.n) qs.push("nf_t=" + encodeURIComponent(String(it.n).slice(0, 120)));
+      if (it.y) qs.push("nf_y=" + encodeURIComponent(String(it.y).slice(0, 4)));
+      if (it.imdb) qs.push("nf_im=" + encodeURIComponent(String(it.imdb).slice(0, 32)));
+      if (ep && ep.s != null) qs.push("nf_s=" + encodeURIComponent(String(ep.s)));
+      if (ep && ep.e != null) qs.push("nf_e=" + encodeURIComponent(String(ep.e)));
+      if (!qs.length) return u;
+      return u + (u.indexOf("?") >= 0 ? "&" : "?") + qs.join("&");
+    } catch (e) { return u; }
+  }
+  pxRewrite = function () {
+    return nf438MetaUrl(_pxRewrite438.apply(this, arguments));
+  };
+}
+if (window.NF_TIZEN24_BUILD) {
+  playMini = function () {};
+  playIntro = function () {};
+  miniEnabled = function () { return false; };
+  miniLiveEnabled = function () { return false; };
+}
+
+/* 4.38.0: Live TV D-pad speed on Tizen 2.4 - debounce heavy category load & preview to 380ms after key idle */
+if (window.NF_TIZEN24_BUILD && typeof lgMoveGroupSoon === "function") {
+  var lgMoveGroupSoon438 = lgMoveGroupSoon;
+  lgMoveGroupSoon = function (ni) {
+    lgMoveGroupSoon438(ni);
+    if (typeof LG !== "undefined" && LG && LG.gsT) {
+      clearTimeout(LG.gsT);
+      LG.gsPending = 1;
+      LG.gsT = setTimeout(function () {
+        if (Date.now() - (window._t24LastKey || 0) < 300) {
+          LG.gsT = setTimeout(function () { LG.gsPending = 0; try { if (lgShown()) lgSelectGroup(LG.gi, true); } catch (e) {} }, 250);
+          return;
+        }
+        LG.gsPending = 0;
+        try { if (lgShown()) lgSelectGroup(LG.gi, true); } catch (e) {}
+      }, 380);
+    }
+  };
+}
+if (window.NF_TIZEN24_BUILD && typeof lgPreviewSoon === "function") {
+  lgPreviewSoon = function () {
+    if (typeof LG === "undefined" || !LG) return;
+    clearTimeout(LG.pvT);
+    LG.pvT = setTimeout(function () {
+      if (Date.now() - (window._t24LastKey || 0) < 280) { lgPreviewSoon(); return; }
+      try { if (lgShown()) lgPreview(); } catch (e) {}
+    }, 350);
+  };
 }

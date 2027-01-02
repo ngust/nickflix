@@ -751,7 +751,7 @@ document.addEventListener("keydown", function (e) {
 }, true);
 
 /* ================= boot ================= */
-var booted = false, pendingStart = false;
+var booted = false, pendingStart = false, bootRetry = 0;
 function tick() { $("clock").textContent = fmtClock(Date.now()); }
 function startMain() {
   $("splash").classList.add("hidden");
@@ -773,7 +773,9 @@ function boot() {
     if (pendingStart) { pendingStart = false; startMain(); }
   }).catch(function () {
     $("splash-msg").textContent = "Can't reach your provider. Retrying\u2026";
-    setTimeout(boot, 5000);
+    /* 4.37.3: back off so a provider 429 is not hammered every 5 s. 15s, 30s, 60s, then 120s. */
+    bootRetry = Math.min((bootRetry || 0) + 1, 4);
+    setTimeout(boot, [15000, 30000, 60000, 120000][bootRetry - 1]);
   });
 }
 function init() {

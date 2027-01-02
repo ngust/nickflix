@@ -295,10 +295,19 @@
     if (desc && desc.set && desc.get) {
       var Q = [], lastKey = 0, timer = null, firstHold = 0, held = 0, released = 0;
       var now = function () { return Date.now(); };
+      G._t24LastKey = 0;
+      function shrinkImg(u, id) {
+        u = String(u || "");
+        if (u.indexOf("image.tmdb.org/t/p/") >= 0) {
+          var want = (id === "hero-bg" || id === "d-bg") ? "w500" : "w185";
+          u = u.replace(/\/t\/p\/(original|w1280|w780|w500|w342)\//, "/t/p/" + want + "/");
+        }
+        return u;
+      }
       var flush = function () {
         timer = null;
         var t = now();
-        if (t - lastKey < 140 && t - firstHold < 700) { timer = setTimeout(flush, 60); return; }
+        if (t - lastKey < 200 && t - firstHold < 650) { timer = setTimeout(flush, 70); return; }
         var batch = Q; Q = [];
         for (var i = 0; i < batch.length; i++) {
           var im = batch[i];
@@ -306,23 +315,22 @@
           im._nfPend = false;
         }
       };
-      G.addEventListener("keydown", function () { lastKey = now(); }, true);
+      G.addEventListener("keydown", function () { lastKey = now(); G._t24LastKey = lastKey; }, true);
       Object.defineProperty(proto, "src", {
         configurable: true, enumerable: desc.enumerable,
         get: function () { return this._nfPend && this._nfWant ? this._nfWant : desc.get.call(this); },
         set: function (v) {
           var id = this.id || "";
+          var sv = shrinkImg(v, id);
           var t = now();
-          // only delay while keys are being pressed; logos/avatars and immediate loads pass through
-          if (t - lastKey < 140 && id !== "nav-av" && /^https?:/i.test(String(v))) {
-            this._nfWant = String(v);
+          if (t - lastKey < 200 && id !== "nav-av" && /^https?:/i.test(sv)) {
+            this._nfWant = sv;
             if (!this._nfPend) { this._nfPend = true; Q.push(this); held++; }
-            if (!Q.length) Q.push(this);
-            if (timer === null) { firstHold = t; timer = setTimeout(flush, 60); }
+            if (timer === null) { firstHold = t; timer = setTimeout(flush, 70); }
             return;
           }
           this._nfPend = false; this._nfWant = null;
-          return desc.set.call(this, v);
+          return desc.set.call(this, sv);
         }
       });
       G.NF_T24_IMGQ = function () { return { held: held, released: released, queued: Q.length }; };
@@ -430,65 +438,68 @@
     }, 12000);
   } catch (e) {}
 
-  /* 4.37.2: measure Jake TV download speed from the home proxy spool, independent of AVPlay. */
+  /* 4.38.0: fast top-down UI overlap/overflow scanner. Never runs during key repeats or on an 8s loop;
+     runs once per screen settle (3s idle) or on demand via window.nfScanUI(tag). */
   try {
-    setTimeout(function () {
+    var lastScreenKey = "", idleScanT = null;
+    function screenTag() {
       try {
-        if (typeof P !== "undefined" && P && P.open) { _t24Diag("t24-speed skip playback-open"); return; }
-        if (typeof base !== "function" || typeof cred !== "function" || typeof pxHost !== "function") { _t24Diag("t24-speed skip no-url"); return; }
-        var host = pxHost();
-        if (!host) { _t24Diag("t24-speed skip no-proxy"); return; }
-        var url = host + "/series/" + cred() + "/2114203.mkv?nfdev=jake";
-        var x = new XMLHttpRequest();
-        x.open("GET", url, true);
-        try { x.responseType = "arraybuffer"; } catch (eR) {}
-        x.setRequestHeader("Range", "bytes=0-20971519");
-        var t0 = Date.now();
-        x.onload = function () {
-          var dt = Math.max(1, Date.now() - t0);
-          var n = 0;
-          try { n = x.response && x.response.byteLength ? x.response.byteLength : (x.responseText ? x.responseText.length : 0); } catch (eN) {}
-          var mbps = (n / 1048576) / (dt / 1000);
-          _t24Diag("t24-speed status=" + x.status + " bytes=" + n + " ms=" + dt + " MBps=" + mbps.toFixed(2));
-        };
-        x.onerror = function () { _t24Diag("t24-speed error"); };
-        x.ontimeout = function () { _t24Diag("t24-speed timeout"); };
-        try { x.timeout = 60000; } catch (eT) {}
-        x.send();
-      } catch (eS) { _t24Diag("t24-speed ex " + eS); }
-    }, 18000);
-  } catch (eSp) {}
-
-  /* 4.37.2: report text overflow and overlapping text boxes on the current screen. */
-  try {
-    var scanN = 0;
-    var scan = function () {
-      scanN++;
-      try {
-        function hidden(el) {
-          while (el && el !== document.body) {
-            var s = G.getComputedStyle ? getComputedStyle(el) : el.style;
-            if (s && (s.display === "none" || s.visibility === "hidden")) return true;
-            el = el.parentNode;
-          }
-          return false;
+        if (typeof P !== "undefined" && P && P.open) return "player";
+        if (typeof D !== "undefined" && D && D.open) return "details:" + ((D.item && D.item.id) || "");
+        if (typeof OV !== "undefined" && OV && OV.top && OV.top()) {
+          var top = OV.top();
+          if (typeof ST !== "undefined" && top === ST) return "settings";
+          if (typeof WH !== "undefined" && top === WH) return "who";
+          if (typeof PR !== "undefined" && top === PR) return "profile";
+          return "overlay";
         }
-        var nodes = [], all = document.body.getElementsByTagName("*"), i, j;
-        for (i = 0; i < all.length; i++) {
-          var el = all[i], txt = "", c;
+        var v = (typeof V !== "undefined" && V && V.view) ? V.view : "?";
+        var z = (typeof V !== "undefined" && V && V.zone) ? V.zone : "";
+        return v + "/" + z;
+      } catch (e) { return "?"; }
+    }
+    G.nfScanUI = function (tag) {
+      try {
+        var nodes = [];
+        function walk(el) {
+          if (!el || el.nodeType !== 1) return;
+          if (el.className && typeof el.className === "string" && el.className.indexOf("hidden") >= 0) return;
+          var st = el.style;
+          if (st && (st.display === "none" || st.visibility === "hidden")) return;
+          var cs = G.getComputedStyle ? getComputedStyle(el) : null;
+          if (cs && (cs.display === "none" || cs.visibility === "hidden")) return;
+          var txt = "", c;
           for (c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 3) txt += c.nodeValue;
           txt = txt.replace(/\s+/g, " ").replace(/^ | $/g, "");
-          if (!txt || hidden(el)) continue;
-          var r = el.getBoundingClientRect();
-          if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > 1080) continue;
-          nodes.push({ el: el, txt: txt.slice(0, 28), r: r });
+          if (txt) {
+            var r = el.getBoundingClientRect();
+            if (r.width >= 2 && r.height >= 2 && r.bottom > 0 && r.top < 1080 && r.right > 0 && r.left < 1920) {
+              nodes.push({ el: el, txt: txt.slice(0, 28), r: r, cs: cs });
+            }
+          }
+          for (c = el.firstElementChild; c; c = c.nextElementSibling) walk(c);
         }
-        var ov = [], hits = [];
+        var root = document.body;
+        try {
+          var ovIds = ["slot", "teams", "pick", "avpick", "pedit", "who", "profile", "settings", "details"];
+          for (var oi = 0; oi < ovIds.length; oi++) {
+            var oe = document.getElementById(ovIds[oi]);
+            if (oe && (!oe.className || oe.className.indexOf("hidden") < 0)) {
+              var ocs = G.getComputedStyle ? getComputedStyle(oe) : null;
+              if (!ocs || (ocs.display !== "none" && ocs.visibility !== "hidden")) { root = oe; break; }
+            }
+          }
+        } catch (eOv) {}
+        walk(root);
+        var ov = [], hits = [], i, j;
         for (i = 0; i < nodes.length; i++) {
           var n = nodes[i];
           if (n.el.scrollWidth > n.el.clientWidth + 3 || n.el.scrollHeight > n.el.clientHeight + 4) {
-            var cs = getComputedStyle(n.el);
-            ov.push(n.txt + " sw" + n.el.scrollWidth + "/cw" + n.el.clientWidth + " sh" + n.el.scrollHeight + "/ch" + n.el.clientHeight + " clamp" + (cs.webkitLineClamp || cs.getPropertyValue("-webkit-line-clamp") || "-"));
+            var cs = n.cs || getComputedStyle(n.el);
+            var ellip = (cs && cs.textOverflow === "ellipsis" && cs.overflow === "hidden");
+            var cl = (cs && (cs.webkitLineClamp || cs.getPropertyValue("-webkit-line-clamp"))) || "-";
+            if (ellip && n.el.scrollHeight <= n.el.clientHeight + 4) continue;
+            ov.push(n.txt + " sw" + n.el.scrollWidth + "/cw" + n.el.clientWidth + " sh" + n.el.scrollHeight + "/ch" + n.el.clientHeight + " cl" + cl);
           }
         }
         for (i = 0; i < nodes.length; i++) for (j = i + 1; j < nodes.length; j++) {
@@ -498,25 +509,41 @@
           var y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
           if (x > 6 && y > 6) hits.push(a.txt + " <> " + b.txt + " " + Math.round(x) + "x" + Math.round(y));
         }
-        var view = (typeof V !== "undefined" && V && V.view) ? V.view : "?";
-        _t24Diag("t24-ui view=" + view + " texts=" + nodes.length + " overflow=" + ov.length + " hits=" + hits.length + " | " + ov.slice(0, 4).join(" ; ") + " || " + hits.slice(0, 5).join(" ; "));
-      } catch (eU) { _t24Diag("t24-ui err " + eU); }
-      if (scanN < 40) setTimeout(scan, 8000);
+        var sc = tag || screenTag();
+        _t24Diag("t24-ui screen=" + sc + " texts=" + nodes.length + " overflow=" + ov.length + " hits=" + hits.length + " | " + ov.slice(0, 4).join(" ; ") + " || " + hits.slice(0, 5).join(" ; "));
+        return { screen: sc, texts: nodes.length, overflow: ov, hits: hits };
+      } catch (eU) { _t24Diag("t24-ui err " + eU); return null; }
     };
-    setTimeout(scan, 16000);
+    function scheduleIdleScan() {
+      clearTimeout(idleScanT);
+      idleScanT = setTimeout(function () {
+        if (Date.now() - (G._t24LastKey || 0) < 2500) { scheduleIdleScan(); return; }
+        var sc = screenTag();
+        if (sc === "player" || sc === lastScreenKey) return;
+        lastScreenKey = sc;
+        G.nfScanUI(sc);
+      }, 3000);
+    }
+    G.addEventListener("keydown", scheduleIdleScan, true);
+    setTimeout(scheduleIdleScan, 14000);
   } catch (eSc) {}
-
 
   try {
     var lastClock = -1, playSeen = 0;
     setInterval(function () {
       try {
-        if (typeof P === "undefined" || !P || !P.open) { lastClock = -1; return; }
-        var st = "", t = 0;
-        try { if (P.useAV && G.webapis && webapis.avplay) { st = webapis.avplay.getState(); t = webapis.avplay.getCurrentTime() || 0; } } catch (e1) { st = "err"; }
+        var st = "", t = 0, open = false;
+        try { open = typeof P !== "undefined" && P && P.open; } catch (eO) {}
+        try {
+          if (G.webapis && webapis.avplay) {
+            st = webapis.avplay.getState() || "";
+            t = webapis.avplay.getCurrentTime() || 0;
+          }
+        } catch (e1) { st = "err"; }
+        if (!open && st !== "PLAYING" && st !== "PAUSED" && st !== "READY") { lastClock = -1; return; }
         playSeen++;
         if (playSeen % 4 === 1 || t !== lastClock) {
-          _t24Diag("t24-clock t=" + Math.round(t/1000) + "s state=" + st + " started=" + !!P.started + " vod=" + !!P.vod + " " + String(P.title || "").slice(0, 36));
+          _t24Diag("t24-clock t=" + Math.round(t/1000) + "s state=" + st + " open=" + !!open + " started=" + !!(typeof P !== "undefined" && P && P.started) + " vod=" + !!(typeof P !== "undefined" && P && P.vod) + " " + String((typeof P !== "undefined" && P && P.title) || "").slice(0, 36));
         }
         lastClock = t;
       } catch (e2) {}

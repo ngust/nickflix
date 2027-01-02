@@ -5,8 +5,8 @@
    playURL, not startPlayback). Settings > App: "Intro before shows" / "...also before live channels". */
 "use strict";
 var NFM = { on: false, el: null, t: [], ctx: null, g: null, LEN: 3.0 };
-function miniEnabled() { try { return localStorage.getItem("nf_mini") !== "0"; } catch (e) { return true; } }
-function miniLiveEnabled() { try { return localStorage.getItem("nf_mini_live") === "1"; } catch (e) { return false; } }
+function miniEnabled() { if (window.NF_TIZEN24_BUILD) return false; try { return localStorage.getItem("nf_mini") !== "0"; } catch (e) { return true; } }
+function miniLiveEnabled() { if (window.NF_TIZEN24_BUILD) return false; try { return localStorage.getItem("nf_mini_live") === "1"; } catch (e) { return false; } }
 function miniBuild() {
   var root = document.createElement("div"); root.id = "mini";
   root.innerHTML = '<div class="nm-bg"></div><div class="nm-world"><div class="nm-tunnel"></div></div><div class="nm-streak"></div>' +
@@ -89,6 +89,7 @@ function miniEnd(skipped) {
   el.classList.add("nm-out"); setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 300);
 }
 function playMini(opts) {
+  if (window.NF_TIZEN24_BUILD) return;
   opts = opts || {};
   if (NFM.on) miniEnd(true);
   NFM.on = true;

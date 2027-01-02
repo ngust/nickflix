@@ -295,6 +295,16 @@ function loadAllCats() {
     catById = {};
     cats.live = procCats("live", r[0]); cats.movies = procCats("movies", r[1]); cats.series = procCats("series", r[2]);
     if (!cats.live.length && !cats.movies.length && !cats.series.length) throw new Error("empty");
+    try { localStorage.setItem("nf_cats_cache", JSON.stringify({ live: r[0], movies: r[1], series: r[2] })); } catch (eC) {}
+  }, function (err) {
+    /* 4.37.3: provider 429/timeouts used to leave the splash up and Movies/Shows empty. Use the last good category lists. */
+    var cached = null;
+    try { cached = JSON.parse(localStorage.getItem("nf_cats_cache") || "null"); } catch (eR) { cached = null; }
+    if (!cached || !cached.movies || !cached.series) throw err;
+    catById = {};
+    cats.live = procCats("live", cached.live || []); cats.movies = procCats("movies", cached.movies || []); cats.series = procCats("series", cached.series || []);
+    if (!cats.live.length && !cats.movies.length && !cats.series.length) throw err;
+    try { if (typeof pdiag === "function") pdiag("cats-cache", "using saved categories after " + String((err && err.message) || err)); } catch (eD) {}
   });
 }
 function itemKey(it) { return it.t + ":" + it.id; }

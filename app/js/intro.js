@@ -373,6 +373,7 @@ function niWhenReady(cb) {
   else go();
 }
 function playIntro(opts) {
+  if (window.NF_TIZEN24_BUILD) return;
   opts = opts || {};
   if (!opts.force && !introEnabled()) { introLog("disabled"); return; }
   NFI.on = true;
@@ -396,4 +397,4 @@ function playIntro(opts) {
   niWhenReady(kick);
 }
 /* 4.26: start once the whole page (incl. later theme files such as nf426_intros.js) has loaded, so the random pick sees all themes */
-if (!window.NFI_PREVIEW) { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { playIntro(); }); else playIntro(); }
+if (!window.NFI_PREVIEW && !window.NF_TIZEN24_BUILD) { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { playIntro(); }); else playIntro(); }
