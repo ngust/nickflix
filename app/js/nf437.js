@@ -205,6 +205,22 @@ if (typeof pbTrouble === "function") {
   var _pbTrouble437 = pbTrouble;
   pbTrouble = function (kind, why) {
     if (NF437.switching) return;
+    /* 4.38.3 Tizen 2.4: a VOD that fails before it starts must show Retry/Back immediately.
+       AVPlay can block the JS thread afterwards, so the 15 s timer never gets to run. */
+    try {
+      if (window.NF_TIZEN24_BUILD && P && P.open && P.vod && !P.started && !(typeof NF436 === "object" && NF436 && NF436.err)) {
+        var rdOnly = false;
+        try { rdOnly = typeof nfJakeRdOnly === "function" && nfJakeRdOnly(); } catch (eR) {}
+        var whyD = rdOnly
+          ? { t: "Not available on Real-Debrid right now", n: "Debrid only is on (Settings > Playback), so the IPTV provider was not used." }
+          : { t: "This title isn't starting", n: "No video arrived. The source may be unavailable." };
+        ++PB.gen; clearTimeout(PB.rcT); clearTimeout(PB.prepT); stopMedia(); pbBadge(""); PB.tries = 0; P.dead = true;
+        try { osd("", "", false); } catch (e3) {}
+        NF436.err = whyD;
+        if (typeof n436Dialog === "function") n436Dialog({ kind: "err", title: whyD.t, sub: String(P.title || ""), note: whyD.n, btns: [{ t: "Retry", f: function () { if (typeof n436Retry === "function") n436Retry(); } }, { t: "Back", f: function () { if (typeof n436ErrBack === "function") n436ErrBack(); } }], sel: 0 });
+        return;
+      }
+    } catch (eF) {}
     if (nf437IsSecondary() && P && P.open && typeof pxIsOurs === "function" && pxIsOurs(P.curURL || "")) {
       var args = arguments, self = this;
       nf437PollSlot(function (st) {
@@ -558,7 +574,35 @@ if (window.NF_TIZEN24_BUILD) {
         return _savePD382.apply(this, arguments);
       };
     }
+    if (typeof saveProgress === "function") {
+      var _saveProg383 = saveProgress;
+      saveProgress = function () {
+        if (nf381Defer) {
+          var args = arguments;
+          setTimeout(function () { try { _saveProg383.apply(null, args); } catch (eP) {} }, 300);
+          return;
+        }
+        return _saveProg383.apply(this, arguments);
+      };
+    }
+    if (typeof lsSet === "function") {
+      var _lsSet383 = lsSet;
+      lsSet = function () {
+        if (nf381Defer) {
+          var args = arguments;
+          setTimeout(function () { try { _lsSet383.apply(null, args); } catch (eL) {} }, 320);
+          return true;
+        }
+        return _lsSet383.apply(this, arguments);
+      };
+    }
     closePlayer = function () {
+      try {
+        var pl = document.getElementById("player");
+        if (pl) pl.classList.add("hidden");
+        document.body.classList.remove("playing");
+        document.documentElement.classList.remove("playing");
+      } catch (eH) {}
       nf381Defer = true;
       try { return _close381.apply(this, arguments); }
       finally { nf381Defer = false; }
@@ -592,6 +636,55 @@ if (window.NF_TIZEN24_BUILD) {
   }, 2000);
 }
 
+
+/* 4.38.3 Tizen 2.4: probe a proxy VOD before AVPlay open(). A 503 makes AVPlay block the JS thread until its ~90 s prepare timeout, so the 15 s Retry timer never runs. */
+if (window.NF_TIZEN24_BUILD && typeof startPlayback === "function") {
+  var _spProbe383 = startPlayback;
+  var nf383ProbeGen = 0;
+  startPlayback = function (title, urls, vod, resumeMs) {
+    var url = urls && urls[0] ? String(urls[0]) : "";
+    try { if (typeof pxRewrite === "function") url = String(pxRewrite(url) || url); } catch (eW) {}
+    var ours = false;
+    try { ours = typeof pxIsOurs === "function" && pxIsOurs(url); } catch (eO) { ours = false; }
+    if (!ours) ours = url.indexOf("192.168.1.70:8765") >= 0 || /:8765\/(movie|series)\//.test(url);
+    if (!vod || !ours || !url) return _spProbe383.apply(this, arguments);
+    var gen = ++nf383ProbeGen;
+    var args = arguments;
+    var self = this;
+    try {
+      var x = new XMLHttpRequest();
+      x.open("GET", url, true);
+      try { x.timeout = 20000; } catch (eT) {}
+      try { x.setRequestHeader("Range", "bytes=0-1"); } catch (eH) {}
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4 || gen !== nf383ProbeGen) return;
+        var code = x.status || 0;
+        var reason = "";
+        try { reason = x.getResponseHeader("X-NF-Reason") || ""; } catch (eR) {}
+        if (code === 503 || code === 404 || code === 451) {
+          var rdOnly = false;
+          try { rdOnly = typeof nfJakeRdOnly === "function" && nfJakeRdOnly(); } catch (eJ) {}
+          var why = (rdOnly || reason === "rd_only")
+            ? { t: "Not available on Real-Debrid right now", n: "Debrid only is on (Settings > Playback), so the IPTV provider was not used." }
+            : { t: "This title isn't starting", n: "The source did not start." };
+          try {
+            P.open = true; P.title = title; P.urls = urls; P.vod = true; P.started = false; P.dead = true;
+            document.body.classList.add("playing");
+            var pl = document.getElementById("player"); if (pl) pl.classList.remove("hidden");
+          } catch (eP) {}
+          NF436.err = why;
+          if (typeof n436Dialog === "function") n436Dialog({ kind: "err", title: why.t, sub: String(title || ""), note: why.n, btns: [{ t: "Retry", f: function () { nf383ProbeGen++; startPlayback(title, urls, vod, resumeMs); } }, { t: "Back", f: function () { if (typeof n436ErrBack === "function") n436ErrBack(); else if (typeof closePlayer === "function") closePlayer(); } }], sel: 0 });
+          return;
+        }
+        _spProbe383.apply(self, args);
+      };
+      x.send();
+      return;
+    } catch (eX) {
+      return _spProbe383.apply(this, arguments);
+    }
+  };
+}
 
 /* 4.38.2 Tizen 2.4: "Debrid only" setting (ON by default on Jake's TV; main TV untouched).
    VOD uses Real-Debrid first, then fully-spooled/downloaded NAS copy, never the IPTV provider.

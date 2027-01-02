@@ -683,7 +683,10 @@
             if (G.P && G.P.open && typeof closePlayer === "function") closePlayer();
             G.P.item = { t: "movies", id: "simfail", n: "FailFast Sim", ext: "mkv" };
             G.P.ep = null; G.P.list = null;
-            startPlayback("FailFast Sim", ["http://127.0.0.1:1/dead.mkv"], true, 0);
+            /* 4.38.3: 127.0.0.1:1 made AVPlay open() block the JS thread ~90s, so the 15s Retry timer never ran.
+               Use a proxy URL that answers 503 immediately, debrid-only, so no provider connection is opened. */
+            var simUrl = nfCmdBase() + "/movie/" + cred() + "/99999991.mkv?nfdev=jake&nf_rdonly=1";
+            startPlayback("FailFast Sim", [simUrl], true, 0);
             _t24Diag("t24cmd simfail started");
             return;
           }

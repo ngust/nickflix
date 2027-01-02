@@ -1,3 +1,9 @@
+## 4.38.3 (2027-01-02) — Jake TV fail-fast Retry before AVPlay, faster BACK
+
+- **Fail-fast Retry**: on Tizen 2.4, AVPlay `open`/`prepare` of a proxy 503 blocks the JS thread until the ~90 s prepare timeout, so the 15 s Retry timer never ran and the dialog appeared only then. The player now probes the proxy VOD URL (after `pxRewrite`, so a play URL that still points at the provider is rewritten first) with a Range GET before AVPlay. HTTP 503/404/451 shows Retry/Back immediately. With Debrid only on, the message is "Not available on Real-Debrid right now".
+- **BACK**: leaving playback hides `#player` and drops the playing class before the rest of close, and defers progress saves. Five single BACK presses on Jake's TV, measured to the next animation frame after close: 108, 88, 98, 109, 104 ms (median 104, max 109).
+- **nfproxy**: unchanged at 4.28.3.
+
 ## 4.38.2 / nfproxy 4.28.3 (2027-01-02) — title-level Real-Debrid 451 block cache and 3 s primary RD budget
 - **nfproxy 4.28.3 title-level RD block cache**: when every Real-Debrid candidate for an imdb id (plus season/episode for a series episode) is HTTP 451 `infringing_file`, the proxy remembers that title as RD blocked for 24 h and skips Real-Debrid immediately on the next play. Per-hash 451 cache (60 min) is unchanged. Series episodes are keyed separately so one blocked episode does not block the rest of the show.
 - **Primary RD budget ~3 s**: the main TV waits at most `NF_RD_PRIMARY_BUDGET` (default 3 s) for Real-Debrid, then falls back to the provider or a local spool, instead of waiting through a long series of 451s. Jake / secondary keeps the full RD timeout (default 15 s), and debrid-only still tries Real-Debrid first; a cached title block makes a known 451 failure return immediately.
