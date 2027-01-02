@@ -1,3 +1,9 @@
+## 4.38.2 / nfproxy 4.28.3 (2027-01-02) — title-level Real-Debrid 451 block cache and 3 s primary RD budget
+- **nfproxy 4.28.3 title-level RD block cache**: when every Real-Debrid candidate for an imdb id (plus season/episode for a series episode) is HTTP 451 `infringing_file`, the proxy remembers that title as RD blocked for 24 h and skips Real-Debrid immediately on the next play. Per-hash 451 cache (60 min) is unchanged. Series episodes are keyed separately so one blocked episode does not block the rest of the show.
+- **Primary RD budget ~3 s**: the main TV waits at most `NF_RD_PRIMARY_BUDGET` (default 3 s) for Real-Debrid, then falls back to the provider or a local spool, instead of waiting through a long series of 451s. Jake / secondary keeps the full RD timeout (default 15 s), and debrid-only still tries Real-Debrid first; a cached title block makes a known 451 failure return immediately.
+- **Provider MKV tail probe**: not parallelized for primary. The provider account allows one connection, so a parallel tail fetch would be a second provider connection and can return 429/458.
+- **App**: unchanged at 4.38.2. The P.urls[0] race guard was already in 4.38.2 and was installed on Jake's TV this session.
+
 ## 4.38.2 (2027-01-01) — Jake TV mid-play restart fix, Debrid-only mode, 0-overlap UI & nfproxy 4.28.2
 - **Mid-play restart fix (Tizen 2.4)**: `player.js` now gives mid-play local-spool buffers up to 24 s (with a `play()` nudge) before reopening, and seeks while `READY` before `play()` (`seek-before-play`) so reopens never flash or restart from t=0. Verified on Dragon Ball Super (1166260): recovered cleanly through the previous t=122 s stall and played 3m37s with +30 s seek and zero restarts.
 - **Debrid-only mode for Jake's TV (ON by default; main TV unchanged)**:

@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, struct, sys, time, urllib.error, urllib.parse, urllib.request
-VERSION = "4.28.2"
+VERSION = "4.28.3"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -111,6 +111,7 @@ CFG = {
     "failover_timeout": float(env("NF_FAILOVER_TIMEOUT", "6")), # 4.22.0: connect/header timeout when backup hosts are configured
     "rd_token": env("NF_RD_TOKEN", ""),                         # 4.23.0: Real-Debrid API private token (never logged/committed)
     "rd_timeout": float(env("NF_RD_TIMEOUT", "15")),             # 4.25.0: max seconds to resolve a title on Real-Debrid before falling back (was 5)
+    "rd_primary_budget": float(env("NF_RD_PRIMARY_BUDGET", "3")),  # 4.28.3: primary TV RD wait before provider fallback
     "rd_ttl": float(env("NF_RD_TTL", "7200")),                  # 4.23.0: seconds to cache resolved Real-Debrid direct CDN URLs in RAM
     "rd_max_gb": float(env("NF_RD_MAX_GB", "25")),              # 4.23.0: skip multi-GB remuxes larger than this
     "rd_api": env("NF_RD_API", "https://api.real-debrid.com/rest/1.0").rstrip("/"),
@@ -971,6 +972,8 @@ RD_META = {}    # (kind, sid) -> {title, year, imdb, season, episode, expires}
 RD_VID_EXTS = (".mp4", ".mkv", ".m4v", ".mov", ".ts", ".avi", ".webm")
 RD_451 = {}          # 4.25.0: infohash -> expires; hashes Real-Debrid refused with HTTP 451 (infringing_file), 60 min
 RD_451_TTL = 3600.0
+RD_TITLE_BLOCK = {}  # 4.28.3: (imdb, season, episode) -> expires; every candidate for this title was 451 infringing_file
+RD_TITLE_BLOCK_TTL = 86400.0
 RD_TORRENTS = {"at": -1e9, "list": []}   # 4.25.0: short cache (~30 s) of GET /torrents on the account
 RD_TRIES = 12        # 4.25.0: candidate attempts per resolve (was 4)
 
@@ -1211,6 +1214,21 @@ def rd_451_cached(ih):
     if t <= now(): RD_451.pop(ih, None); return False
     return True
 
+def rd_title_key(imdb_id, season=None, episode=None):
+    return (str(imdb_id or "").lower(), None if season is None else int(season), None if episode is None else int(episode))
+
+def rd_title_blocked(imdb_id, season=None, episode=None):
+    k = rd_title_key(imdb_id, season, episode)
+    t = RD_TITLE_BLOCK.get(k)
+    if t is None: return False
+    if t <= now(): RD_TITLE_BLOCK.pop(k, None); return False
+    return True
+
+def rd_title_block_mark(imdb_id, season=None, episode=None):
+    RD_TITLE_BLOCK[rd_title_key(imdb_id, season, episode)] = now() + RD_TITLE_BLOCK_TTL
+    if len(RD_TITLE_BLOCK) > 4000:
+        for k in [k for k, v in RD_TITLE_BLOCK.items() if v <= now()]: RD_TITLE_BLOCK.pop(k, None)
+
 def rd_451_mark(ih):
     RD_451[ih] = now() + RD_451_TTL
     if len(RD_451) > 5000:
@@ -1252,6 +1270,9 @@ def rd_delete_quiet(tid, timeout=2.0):
 
 def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, deadline=None, low_power=False):
     if not CFG["rd_token"] or not imdb_id: return None
+    if rd_title_blocked(imdb_id, season, episode):
+        pdiag("debrid: skip Real-Debrid for %s, title cached as RD blocked (all candidates 451) for 24 h" % imdb_id)
+        return None
     if deadline is None: deadline = now() + CFG["rd_timeout"]
     def rem(): return max(0.4, deadline - now())
     is_series = (kind == "series")
@@ -1269,6 +1290,11 @@ def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, dea
     cands = rd_select_candidates((d or {}).get("streams"), is_series=is_series, low_power=low_power)
     n_all = len(cands)
     cands = [c for c in cands if not rd_451_cached(c["infoHash"])]
+    skipped_451 = n_all - len(cands)
+    if n_all and not cands:
+        rd_title_block_mark(imdb_id, season, episode)
+        pdiag("debrid: all %d candidate(s) for %s are cached 451 infringing_file; title marked RD blocked for 24 h" % (n_all, imdb_id))
+        return None
     if n_all != len(cands):
         pdiag("debrid: skipping %d candidate(s) for %s cached as 451 infringing_file" % (n_all - len(cands), imdb_id))
     # 4.25.0: reuse torrents already on the account (e.g. a previously resolved or downloaded copy) before adding magnets
@@ -1285,7 +1311,13 @@ def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, dea
         # try candidates that are already on the account first (instant, no addMagnet), keeping their relative order
         cands = [c for c in cands if c["infoHash"] in acct] + [c for c in cands if c["infoHash"] not in acct]
     tries = 0
+    n451 = skipped_451
+    other_fail = 0
+    exhausted = True
     for c in cands:
+        if tries >= RD_TRIES or now() >= deadline:
+            exhausted = False
+            break
         if tries >= RD_TRIES or now() >= deadline: break
         tries += 1
         tid = None
@@ -1299,10 +1331,14 @@ def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, dea
             else:
                 _, added = rd_api_call("POST", "/torrents/addMagnet", {"magnet": "magnet:?xt=urn:btih:" + c["infoHash"]}, timeout=min(3.0, rem()))
                 tid = (added or {}).get("id")
-            if not tid or now() >= deadline: continue
+            if not tid or now() >= deadline:
+                other_fail += 1
+                continue
             _, info = rd_api_call("GET", "/torrents/info/" + str(tid), timeout=min(3.0, rem()))
             best = rd_pick_file((info or {}).get("files"), c.get("fileIdx"), season, episode)
-            if not best or now() >= deadline: continue
+            if not best or now() >= deadline:
+                other_fail += 1
+                continue
             already = [f for f in ((info or {}).get("files") or []) if isinstance(f, dict) and f.get("selected")]
             if preexisting and (info or {}).get("status") == "downloaded" and (info or {}).get("links") and len(already) == 1 and already[0].get("id") == best.get("id"):
                 info2 = info   # already downloaded with exactly this file selected: its link is ready
@@ -1310,10 +1346,13 @@ def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, dea
                 rd_api_call("POST", "/torrents/selectFiles/" + str(tid), {"files": str(best["id"])}, timeout=min(3.0, rem()))
                 _, info2 = rd_api_call("GET", "/torrents/info/" + str(tid), timeout=min(3.0, rem()))
             if (info2 or {}).get("status") != "downloaded" or not (info2 or {}).get("links"):
+                other_fail += 1
                 continue
             _, un = rd_api_call("POST", "/unrestrict/link", {"link": info2["links"][0]}, timeout=min(3.0, rem()))
             dl_url = str((un or {}).get("download") or "")
-            if not dl_url.startswith("http"): continue
+            if not dl_url.startswith("http"):
+                other_fail += 1
+                continue
             fname = str((un or {}).get("filename") or best.get("path") or "")
             fsize = int((un or {}).get("filesize") or best.get("bytes") or 0)
             keep_tid = True
@@ -1325,16 +1364,22 @@ def rd_resolve_imdb_sync(kind, imdb_id, title="", season=None, episode=None, dea
             }
         except urllib.error.HTTPError as e:
             if e.code == 451:
+                n451 += 1
                 rd_451_mark(c["infoHash"])
                 pdiag("debrid: candidate 451 infringing_file for %s (%s %s %s), cached 60 min, trying next" % (imdb_id, c["infoHash"][:10], c.get("res", ""), c.get("kind", "")))
             else:
+                other_fail += 1
                 pdiag("debrid: candidate HTTP %d for %s" % (e.code, imdb_id))
         except Exception as e:
+            other_fail += 1
             pdiag("debrid: candidate error for %s: %s" % (imdb_id, err(e)))
         finally:
             if tid and not keep_tid and not preexisting:   # never delete torrents that were already on the account
                 rd_delete_quiet(tid, timeout=1.5)
     if cands: pdiag("debrid: no playable Real-Debrid candidate for %s after %d attempt(s)" % (imdb_id, tries))
+    if n_all and exhausted and other_fail == 0 and n451 >= n_all:
+        rd_title_block_mark(imdb_id, season, episode)
+        pdiag("debrid: all %d candidate(s) for %s returned 451 infringing_file; title marked RD blocked for 24 h" % (n_all, imdb_id))
     return None
 
 def rd_resolve_vod_sync(path, meta_hint=None, timeout=None, low_power=False):
@@ -1407,14 +1452,15 @@ def rd_resolve_vod_sync(path, meta_hint=None, timeout=None, low_power=False):
     RD_NEG[rpath] = now() + 300
     return None
 
-async def rd_resolve_vod(path, meta_hint=None, low_power=False):
+async def rd_resolve_vod(path, meta_hint=None, low_power=False, timeout=None):
     if not CFG["rd_token"]: return None
+    budget = float(CFG["rd_timeout"] if timeout is None else timeout)
     loop = asyncio.get_running_loop()
     try:
-        return await asyncio.wait_for(loop.run_in_executor(None, rd_resolve_vod_sync, path, meta_hint, CFG["rd_timeout"], low_power), timeout=CFG["rd_timeout"] + 0.5)
+        return await asyncio.wait_for(loop.run_in_executor(None, rd_resolve_vod_sync, path, meta_hint, budget, low_power), timeout=budget + 0.5)
     except asyncio.TimeoutError:
         RD["misses"] += 1; RD["fallbacks"] += 1; RD["last_source"] = "upstream"
-        pdiag("debrid: timed out (%.1fs) for %s -> falling back to upstream" % (CFG["rd_timeout"], redact(path)))
+        pdiag("debrid: timed out (%.1fs) for %s -> falling back to upstream" % (budget, redact(path)))
         return None
     except Exception as e:
         RD["misses"] += 1; RD["fallbacks"] += 1; RD["last_source"] = "upstream"
@@ -1503,7 +1549,12 @@ class Vod:
             self.close()
             if STATE["vod_sec"] is self: STATE["vod_sec"] = None
     async def resolve_debrid(self, meta_hint=None):
-        res = await rd_resolve_vod(self.path, meta_hint=meta_hint, low_power=(not self.owner_primary))
+        # 4.28.3: primary (main TV) waits at most ~3 s for Real-Debrid, then falls back to the provider.
+        # Secondary / Jake keeps the full RD timeout so debrid-only can still finish a real RD lookup.
+        budget = None
+        if self.owner_primary:
+            budget = float(CFG.get("rd_primary_budget", 3.0))
+        res = await rd_resolve_vod(self.path, meta_hint=meta_hint, low_power=(not self.owner_primary), timeout=budget)
         if res and res.get("url"):
             self.rd_url = res["url"]; self.rd_ctype = res.get("ctype") or "video/mp4"
             self.rd_title = res.get("title") or ""; self.source = "real-debrid"
