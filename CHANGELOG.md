@@ -1,3 +1,11 @@
+## 4.38.1 (2027-01-01) — Jake TV follow-ups: glyph tofu, exit deferral, provider fail-fast (nfproxy 4.28.1)
+- **Tizen 2.4 glyphs only**: Search (U+26B2) and Settings (U+2699) nav icons were hollow tofu boxes. The Tizen 2.4 polyfill replaces those nav icons with inline SVG and strips unsupported symbol/emoji code points from visible text. The in-list checkmark CSS glyph is replaced with '+'. Main TV build does not load polyfills_t24.js.
+- **Shows rows**: poster loads stay held for 900 ms after the last key (max 2.8 s), and row maintenance waits 850 ms of key idle. Glyph sweeps also wait until keys have been idle.
+- **BACK from playback (Tizen 2.4)**: player UI is hidden first; AVPlay stop/close is deferred 350 ms and flushed before the next open; local row refresh is deferred 400 ms.
+- **Audio-track toast**: the pre-show audio-track toast is skipped on the Tizen 2.4 build so it cannot overlap the player hint.
+- **Downloads**: low-power CSS reserves space above the bottom hint. Real-device scan still reported overlaps (see notes).
+- **nfproxy 4.28.1**: for Jake only, if an upstream title never reports a size and keeps failing, the proxy marks it unavailable after about 11 s and stops background retries when no client remains. Real-Debrid is still tried first for Jake.
+
 ## 4.38.0 (2027-01-01) — Jake's TV smooth playback, no intro stall, Real-Debrid low-power profile & nfproxy 4.28.0
 - **Intro & bumper videos disabled on Jake's TV (Tizen 2.4 build only)**: boot intro (`intro.js`) and pre-show logo sting (`mini.js`) are skipped when `NF_TIZEN24_BUILD` is set so launch and playback start go straight into content with no intro stall. Main TV build is unchanged.
 - **VOD playback stalls fixed (`nfproxy 4.28.0`)**:

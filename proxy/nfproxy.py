@@ -70,7 +70,7 @@ stored over a real backup (409 default_over_real); a copy with fewer profiles an
 (409 downgrade) unless ?force=1.
 """
 import asyncio, bisect, hashlib, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
-VERSION = "4.28.0"
+VERSION = "4.28.1"
 
 def env(k, d): return (os.environ.get(k, d) or d).split(" #")[0].strip() or d   # tolerate inline comments from env files
 CFG = {
@@ -1737,6 +1737,10 @@ class Vod:
                         fails = 0; self.fails = 0; self.zero = 0; self.nofile = 0
                         await asyncio.sleep(0.2); continue
                 if fails > 30 and now() - self.fail_t0 > CFG["outage_s"]: self.err = err(e); self.err_at = now(); pdiag("vod gave up after %d failures in %.0f s" % (fails, now() - self.fail_t0)); self.notify(); return
+                if (not self.owner_primary) and (not self.rd_url) and self.size is None and self.fail_t0 and now() - self.fail_t0 >= 11.0 and fails >= 2:
+                    self.err = "provider has no stream for this title: " + err(e); self.err_at = now()
+                    pdiag("vod", redact(self.path), "source unavailable after %.0f s of provider errors - telling the TV" % (now() - self.fail_t0))
+                    self.notify(); return
                 if self.size is None and self.nofile >= 3:   # 4.19.1: the provider never gave a real file (200 + a few bytes, empty body): tell the TV at once instead of after 30 s of retries. 4.21.1: timeouts / connection errors / 5xx are not counted
                     self.err = "provider has no stream for this title: " + err(e); self.err_at = now(); MISSING[redact(self.path)] = time.time(); del_sp = self.sp; self.sp = None
                     if del_sp is not None:
@@ -1746,7 +1750,7 @@ class Vod:
                 es = str(e)
                 is_458 = "HTTP 458" in es
                 is_429 = "HTTP 429" in es
-                if (is_458 or is_429) and self.clients <= 0:
+                if self.clients <= 0 and (is_458 or is_429 or (not self.owner_primary and self.size is None and fails >= 2)):
                     pdiag("vod %s stopping background retries on %s (no clients)" % (redact(self.path), "458" if is_458 else "429"))
                     return
                 if not self.rd_url and len(host_list()) > 1 and self.zero >= 1 and ((not is_458 and not is_429 and transient_err(e)) or (is_458 and fails >= 3 and fails % 3 == 0) or (is_429 and self.zero >= 2 and self.zero % 2 == 0)):

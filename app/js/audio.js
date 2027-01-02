@@ -67,7 +67,7 @@ function auAuto(tries) {
   if (tr.length < 2) return;
   var want = auMem(auKey()) || auPref(), cur = auCurrent(tr), hit = null;
   for (var i = 0; i < tr.length; i++) if (tr[i].lang === want) { hit = tr[i]; break; }
-  if (!hit) { if (tries === 0) toastSafe(tr.length + " audio tracks \u2013 press YELLOW (or \u25B2) for Audio"); return; }
+  if (!hit) { if (tries === 0 && !window.NF_TIZEN24_BUILD) toastSafe(tr.length + " audio tracks \u2013 press YELLOW (or \u25B2) for Audio"); return; }
   if (hit.index === cur) { AU.cur = cur; return; }
   if (auSelect(hit)) toastSafe("Audio: " + hit.name);
 }

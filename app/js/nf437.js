@@ -333,9 +333,9 @@ if (window.NF_TIZEN24_BUILD && typeof ensureRowsSoon === "function") {
     clearTimeout(_erT438);
     _erT438 = setTimeout(function () {
       _erT438 = null;
-      if (Date.now() - (window._t24LastKey || 0) < 180) { ensureRowsSoon(); return; }
+      if (Date.now() - (window._t24LastKey || 0) < 700) { ensureRowsSoon(); return; }
       ensureRows();
-    }, 240);
+    }, 850);
   };
 }
 if (window.NF_TIZEN24_BUILD && typeof updateScroll === "function") {
@@ -474,4 +474,53 @@ if (window.NF_TIZEN24_BUILD && typeof lgPreviewSoon === "function") {
       try { if (lgShown()) lgPreview(); } catch (e) {}
     }, 350);
   };
+}
+
+/* 4.38.1 Tizen 2.4: BACK from playback hides the player immediately; AVPlay stop/close and row refresh run after the UI paints */
+if (window.NF_TIZEN24_BUILD) {
+  var nf381AvPending = false;
+  function nf381FlushAv() {
+    if (!nf381AvPending) return;
+    nf381AvPending = false;
+    try { if (window.webapis && webapis.avplay) { try { webapis.avplay.stop(); } catch (e1) {} try { webapis.avplay.close(); } catch (e2) {} } } catch (e3) {}
+  }
+  if (typeof stopMedia === "function") {
+    stopMedia = function () {
+      var v = $("video");
+      try { v.pause(); } catch (e3) {}
+      if (v.getAttribute("src")) { v.removeAttribute("src"); try { v.load(); } catch (e4) {} }
+      if (P.useAV && typeof avOK === "function" && avOK()) {
+        try { webapis.avplay.setDisplayRect(0, 0, 1, 1); } catch (eR) {}
+        if (!nf381AvPending) {
+          nf381AvPending = true;
+          setTimeout(nf381FlushAv, 350);
+        }
+        return;
+      }
+    };
+  }
+  if (typeof pbOpen === "function") {
+    var _pbOpen381 = pbOpen;
+    pbOpen = function () { nf381FlushAv(); return _pbOpen381.apply(this, arguments); };
+  }
+  if (typeof refreshLocalRows === "function" && typeof closePlayer === "function") {
+    var _refresh381 = refreshLocalRows, _close381 = closePlayer, nf381Defer = false, nf381RT = null;
+    refreshLocalRows = function () {
+      if (nf381Defer) {
+        clearTimeout(nf381RT);
+        nf381RT = setTimeout(function () {
+          nf381RT = null;
+          try { _refresh381(); } catch (e) {}
+          try { if (!P.open && !D.open && typeof applyFocus === "function") applyFocus(); } catch (e2) {}
+        }, 400);
+        return;
+      }
+      return _refresh381.apply(this, arguments);
+    };
+    closePlayer = function () {
+      nf381Defer = true;
+      try { return _close381.apply(this, arguments); }
+      finally { nf381Defer = false; }
+    };
+  }
 }

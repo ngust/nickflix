@@ -217,3 +217,21 @@ html.nf-lowpower .dl-hint {
   background: #0b0b0f !important;
   padding: 6px 12px !important;
 }
+
+/* 4.38.1: Downloads hint must not share pixels with list rows */
+html.nf-lowpower #downloads .dl-list-wrap,
+html.nf-lowpower .dl-list-wrap {
+  bottom: 78px !important;
+  overflow: hidden !important;
+}
+html.nf-lowpower #downloads .dl-hint,
+html.nf-lowpower .dl-hint {
+  bottom: 8px !important;
+  z-index: 5 !important;
+}
+
+html.nf-lowpower #downloads .dl-list-wrap,
+html.nf-lowpower .dl-list-wrap {
+  margin-bottom: 90px !important;
+  overflow: hidden !important;
+}

@@ -307,7 +307,7 @@
       var flush = function () {
         timer = null;
         var t = now();
-        if (t - lastKey < 200 && t - firstHold < 650) { timer = setTimeout(flush, 70); return; }
+        if (t - lastKey < 900 && t - firstHold < 2800) { timer = setTimeout(flush, 120); return; }
         var batch = Q; Q = [];
         for (var i = 0; i < batch.length; i++) {
           var im = batch[i];
@@ -323,7 +323,7 @@
           var id = this.id || "";
           var sv = shrinkImg(v, id);
           var t = now();
-          if (t - lastKey < 200 && id !== "nav-av" && /^https?:/i.test(sv)) {
+          if (t - lastKey < 900 && id !== "nav-av" && /^https?:/i.test(sv)) {
             this._nfWant = sv;
             if (!this._nfPend) { this._nfPend = true; Q.push(this); held++; }
             if (timer === null) { firstHold = t; timer = setTimeout(flush, 70); }
@@ -549,4 +549,97 @@
       } catch (e2) {}
     }, 2000);
   } catch (e3) {}
+  /* 4.38.1: Tizen 2.4 fonts lack many symbol/emoji glyphs (nav Search/Settings showed tofu boxes). */
+  try {
+    var SVG_SEARCH = '<svg class="nf-ico" width="26" height="26" viewBox="0 0 24 24" style="vertical-align:-4px;margin-right:6px" aria-hidden="true"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15 15 L21 21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>';
+    var SVG_GEAR = '<svg class="nf-ico" width="26" height="26" viewBox="0 0 24 24" style="vertical-align:-4px;margin-right:6px" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2.6v3M12 18.4v3M2.6 12h3M18.4 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+    function badChar(o) {
+      if (o === 0xFE0F || o === 0x200D || o === 0x20E3) return true;
+      if (o >= 0x1F000) return true;
+      if (o >= 0xD800 && o <= 0xDFFF) return true;
+      if (o >= 0x2190 && o <= 0x21FF) return true;
+      if (o >= 0x2300 && o <= 0x23FF) return true;
+      if (o >= 0x2460 && o <= 0x24FF) return true;
+      if (o >= 0x2500 && o <= 0x257F) return true;
+      if (o >= 0x25A0 && o <= 0x25FF) {
+        if (o === 0x25B2 || o === 0x25BC || o === 0x25C0 || o === 0x25B6 || o === 0x25BA || o === 0x25C4) return false;
+        return true;
+      }
+      if (o >= 0x2600 && o <= 0x27BF) return true;
+      if (o >= 0x2B00 && o <= 0x2BFF) return true;
+      return false;
+    }
+    function cleanText(t) {
+      var out = "", i, o, changed = false;
+      for (i = 0; i < t.length; i++) {
+        o = t.charCodeAt(i);
+        if (badChar(o)) { changed = true; continue; }
+        out += t.charAt(i);
+      }
+      if (!changed) return t;
+      return out.replace(/^[ \t]+/, "").replace(/[ \t]{2,}/g, " ");
+    }
+    function fixNav() {
+      var tabs = document.querySelectorAll ? document.querySelectorAll("#tabs .tab") : [];
+      for (var i = 0; i < tabs.length; i++) {
+        var tab = tabs[i], v = tab.getAttribute("data-view");
+        if (tab.getAttribute("data-nf-ico")) continue;
+        if (v === "search" || v === "settings") {
+          var label = cleanText(tab.textContent || "").replace(/^\s+/, "");
+          if (v === "search") tab.innerHTML = SVG_SEARCH + (label || "Search");
+          else tab.innerHTML = SVG_GEAR + (label || "Settings");
+          tab.setAttribute("data-nf-ico", "1");
+        }
+      }
+    }
+    function walkText(root) {
+      if (!root || !document.createTreeWalker) return;
+      var w = document.createTreeWalker(root, 4, null, false);
+      var n, batch = [];
+      while ((n = w.nextNode())) batch.push(n);
+      for (var i = 0; i < batch.length; i++) {
+        var node = batch[i];
+        var p = node.parentNode;
+        if (!p || p.nodeName === "SCRIPT" || p.nodeName === "STYLE") continue;
+        if (p.className && String(p.className).indexOf("nf-ico") >= 0) continue;
+        var c = cleanText(node.nodeValue || "");
+        if (c !== node.nodeValue) node.nodeValue = c;
+      }
+    }
+    function sweep() {
+      try { fixNav(); walkText(document.body); } catch (e) {}
+      try {
+        if (!G._nfGlyphReported && typeof _t24Diag === "function") {
+          G._nfGlyphReported = 1;
+          var nav = document.getElementById("tabs");
+          var html = nav ? String(nav.innerHTML || "") : "";
+          var tofu = 0, txt = nav ? String(nav.textContent || "") : "";
+          for (var gi = 0; gi < txt.length; gi++) if (badChar(txt.charCodeAt(gi))) tofu++;
+          _t24Diag("glyphs navSvg=" + (html.indexOf("nf-ico") >= 0) + " navBad=" + tofu + " navText=" + txt.replace(/\s+/g, " ").slice(0, 80));
+        }
+      } catch (eR) {}
+    }
+    G.nfSweepGlyphs = sweep;
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", sweep);
+    else sweep();
+    setTimeout(sweep, 1500);
+    setTimeout(sweep, 5000);
+    var MO = G.MutationObserver || G.WebKitMutationObserver;
+    if (MO) {
+      var pend = null;
+      var mo = new MO(function () {
+        if (pend) return;
+        pend = setTimeout(function later() {
+          if (Date.now() - (G._t24LastKey || 0) < 1200) { pend = setTimeout(later, 400); return; }
+          pend = null; sweep();
+        }, 400);
+      });
+      var startMo = function () {
+        try { mo.observe(document.body, { childList: true, subtree: true, characterData: true }); } catch (e) {}
+      };
+      if (document.body) startMo();
+      else document.addEventListener("DOMContentLoaded", startMo);
+    }
+  } catch (eG) {}
+
 })(typeof window !== "undefined" ? window : this);
